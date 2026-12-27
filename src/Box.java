@@ -1,6 +1,7 @@
 package work.hund.one;
 import java.io.*;
 import java.net.*;
+import java.util.ArrayDeque;
 import java.util.UUID;
 import org.json.*;
 
@@ -9,10 +10,10 @@ final class Box {
  volatile String lastOutput = "";
 
  static JSONObject convert(JSONObject row, int port, String secret) throws JSONException {
-  return convertWithHttp(row, port, 0, secret);
+  return convertWithHttp(row, port, 0, secret, false);
  }
 
- static JSONObject convertWithHttp(JSONObject row, int socksPort, int httpPort, String secret) throws JSONException {
+ static JSONObject convertWithHttp(JSONObject row, int socksPort, int httpPort, String secret, boolean lanAccess) throws JSONException {
   JSONObject o = Profiles.single(row).getJSONObject("out");
   String proto = o.optString("protocol");
   JSONObject stream = o.optJSONObject("streamSettings");
@@ -97,14 +98,18 @@ final class Box {
    throw new UnsupportedOperationException();
   }
 
+  String listenAddr = lanAccess ? "0.0.0.0" : "127.0.0.1";
   JSONArray inbounds = new JSONArray();
-  JSONObject socksIn = new JSONObject().put("type", "socks").put("listen", "127.0.0.1").put("listen_port", socksPort);
-  if (secret != null && !secret.isEmpty()) {
-   socksIn.put("users", new JSONArray().put(new JSONObject().put("username", "one").put("password", secret)));
-  }
+  JSONObject socksIn = new JSONObject().put("type", "socks").put("listen", listenAddr).put("listen_port", socksPort);
+  JSONArray usersArr = (secret != null && !secret.isEmpty())
+    ? new JSONArray().put(new JSONObject().put("username", "one").put("password", secret))
+    : null;
+  if (usersArr != null) socksIn.put("users", usersArr);
   inbounds.put(socksIn);
   if (httpPort > 0) {
-   inbounds.put(new JSONObject().put("type", "http").put("listen", "127.0.0.1").put("listen_port", httpPort));
+   JSONObject httpIn = new JSONObject().put("type", "http").put("listen", listenAddr).put("listen_port", httpPort);
+   if (usersArr != null) httpIn.put("users", usersArr);
+   inbounds.put(httpIn);
   }
 
   return new JSONObject()
@@ -127,7 +132,7 @@ final class Box {
   if (!fp.isEmpty()) tls.put("utls", new JSONObject().put("enabled", true).put("fingerprint", fp));
   if (opts.has("alpn")) tls.put("alpn", opts.getJSONArray("alpn"));
   if ("reality".equals(sec)) {
-   String pub = opts.has("password") ? opts.getString("password") : opts.getString("publicKey");
+   String pub = !opts.optString("password", "").isEmpty() ? opts.getString("password") : opts.optString("publicKey", "");
    tls.put("reality", new JSONObject().put("enabled", true)
     .put("public_key", pub).put("short_id", opts.optString("shortId")));
   }
@@ -174,46 +179,61 @@ final class Box {
   return Profiles.config(new JSONObject().put("out", out), mtu);
  }
 
- void startProxyOnly(File exe, JSONObject row, int socksPort, int httpPort) throws Exception {
-  JSONObject cfg = convertWithHttp(row, socksPort, httpPort, null);
-  launch(exe, cfg, socksPort, false);
+ void startProxyOnly(File exe, JSONObject row, int socksPort, int httpPort, boolean lanAccess, String lanPass) throws Exception {
+  String secret = lanAccess ? lanPass : null;
+  JSONObject cfg = convertWithHttp(row, socksPort, httpPort, secret, lanAccess);
+  launch(exe, cfg, socksPort, lanAccess && secret != null && !secret.isEmpty());
  }
 
  private void launch(File exe, JSONObject cfg, int port, boolean requireAuth) throws Exception {
   child = new ProcessBuilder(exe.getPath(), "run", "-c", "stdin").redirectErrorStream(true).start();
-  Thread drain = new Thread(new Runnable() {
-   public void run() {
-    try (BufferedReader br = new BufferedReader(new InputStreamReader(child.getInputStream(), "UTF-8"))) {
-     String line;
-     while ((line = br.readLine()) != null) {
-      if (!line.trim().isEmpty()) lastOutput = line.trim();
-     }
-    } catch (Exception ignored) {}
-   }
-  }, "singbox-log");
-  drain.setDaemon(true);
-  drain.start();
+  try {
+   final ArrayDeque<String> lines = new ArrayDeque<String>();
+   Thread drain = new Thread(new Runnable() {
+    public void run() {
+     try (BufferedReader br = new BufferedReader(new InputStreamReader(child.getInputStream(), "UTF-8"))) {
+      String line;
+      while ((line = br.readLine()) != null) {
+       String t = line.trim();
+       if (t.isEmpty()) continue;
+       synchronized (lines) {
+        lines.addLast(t);
+        while (lines.size() > 8) lines.removeFirst();
+        StringBuilder sb = new StringBuilder();
+        for (String s : lines) { if (sb.length() > 0) sb.append(" | "); sb.append(s); }
+        lastOutput = sb.toString();
+       }
+      }
+     } catch (Exception ignored) {}
+    }
+   }, "singbox-log");
+   drain.setDaemon(true);
+   drain.start();
 
-  try (OutputStream os = child.getOutputStream()) {
-   os.write(cfg.toString().getBytes("UTF-8"));
-  }
-  for (int n = 0; n < 100; n++) {
-   if (!child.isAlive()) throw new IOException(lastOutput.isEmpty() ? "sing-box exited" : lastOutput);
-   try (Socket sock = new Socket()) {
-    sock.connect(new InetSocketAddress("127.0.0.1", port), 100);
-    sock.setSoTimeout(300);
-    sock.getOutputStream().write(requireAuth ? new byte[]{5, 1, 2} : new byte[]{5, 1, 0});
-    int ver = sock.getInputStream().read();
-    int method = sock.getInputStream().read();
-    if (ver != 5 || method != (requireAuth ? 2 : 0)) throw new IOException("SOCKS handshake failed");
-    return;
-   } catch (ConnectException e) {
-    Thread.sleep(40);
+   try (OutputStream os = child.getOutputStream()) {
+    os.write(cfg.toString().getBytes("UTF-8"));
    }
+   for (int n = 0; n < 100; n++) {
+    if (!child.isAlive()) throw new IOException(lastOutput.isEmpty() ? "sing-box exited" : lastOutput);
+    try (Socket sock = new Socket()) {
+     sock.connect(new InetSocketAddress("127.0.0.1", port), 100);
+     sock.setSoTimeout(300);
+     sock.getOutputStream().write(requireAuth ? new byte[]{5, 1, 2} : new byte[]{5, 1, 0});
+     int ver = sock.getInputStream().read();
+     int method = sock.getInputStream().read();
+     if (ver != 5 || method != (requireAuth ? 2 : 0)) throw new IOException("SOCKS handshake failed");
+     return;
+    } catch (ConnectException e) {
+     Thread.sleep(40);
+    }
+   }
+   throw new IOException("sing-box timeout");
+  } catch (Exception e) {
+   stop();
+   throw e;
   }
-  throw new IOException("sing-box timeout");
  }
 
  boolean alive() { return child != null && child.isAlive(); }
- void stop() { if (child != null) child.destroyForcibly(); }
+ void stop() { if (child != null) { child.destroyForcibly(); child = null; } }
 }

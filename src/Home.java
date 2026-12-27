@@ -1127,8 +1127,8 @@ public class Home extends Activity {
   settingRow(Symbol.LINK, tr("URL-схемы", "URL Schemes"), "hundredone://", new Runnable() {
    public void run() { openSchemes(); }
   });
-  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.0 · Android 9+", new Runnable() {
-   public void run() { toast("Hundred One 1.0.0 · Xray " + AppLog.xrayVersion); }
+  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.1 · Android 9+", new Runnable() {
+   public void run() { toast("Hundred One 1.0.1 · Xray " + AppLog.xrayVersion); }
   });
  }
 
@@ -1270,7 +1270,7 @@ public class Home extends Activity {
   store.edit().putString("id", hwid).apply();
   File geoip = new File(getFilesDir(), "geoip.dat");
   File geosite = new File(getFilesDir(), "geosite.dat");
-  final String report = "Hundred One 1.0.0 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
+  final String report = "Hundred One 1.0.1 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
     + "\nЯдро: " + engineName() + "\nРежим: " + modeLabel + "\nHWID: " + hwid
     + "\nЛокаций: " + profiles.length() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + "\ngeoip.dat: " + (geoip.length() / 1024) + " KB\ngeosite.dat: " + (geosite.length() / 1024) + " KB"
@@ -1291,8 +1291,20 @@ public class Home extends Activity {
        });
     }
    })
-   .item(Symbol.LINK, "Подключения из LAN: " + (store.getBoolean("lan_access", false) ? "Вкл" : "Выкл"), "Только в домашнем Wi-Fi! Без пароля (0.0.0.0)", store.getBoolean("lan_access", false), false, new Runnable() {
-    public void run() { store.edit().putBoolean("lan_access", !store.getBoolean("lan_access", false)).apply(); openAdvanced(); }
+   .item(Symbol.LINK, "Подключения из LAN: " + (store.getBoolean("lan_access", false) ? "Вкл" : "Выкл"),
+     store.getBoolean("lan_access", false) ? ("Логин: one · Пароль: " + store.getString("lan_pass", "") + " (нажми чтобы скопировать)") : "Только в домашнем Wi-Fi (с паролем)",
+     store.getBoolean("lan_access", false), false, new Runnable() {
+    public void run() {
+     boolean next = !store.getBoolean("lan_access", false);
+     String lp = store.getString("lan_pass", "");
+     if (next && lp.isEmpty()) lp = UUID.randomUUID().toString().substring(0, 8);
+     store.edit().putBoolean("lan_access", next).putString("lan_pass", lp).apply();
+     if (next) {
+      getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("lan", "one:" + lp));
+      toast("LAN включён! Логин/пароль скопированы: one:" + lp);
+     }
+     openAdvanced();
+    }
    })
    .item(Symbol.SPEED, "Фрагментация (DPI): " + (store.getBoolean("enable_fragment", false) ? "Вкл" : "Выкл"), "Дробление TLS ClientHello для обхода блокировок", store.getBoolean("enable_fragment", false), false, new Runnable() {
     public void run() { store.edit().putBoolean("enable_fragment", !store.getBoolean("enable_fragment", false)).apply(); openAdvanced(); }
@@ -1512,7 +1524,7 @@ public class Home extends Activity {
       storedUrl = "manual://" + UUID.randomUUID().toString().substring(0, 8);
      } else if (src.startsWith("https://")) {
       JSONObject subObj = k >= 0 ? lib.items.get(k) : null;
-      boolean sendH = subObj == null ? true : subObj.optBoolean("send_hwid", true);
+      boolean sendH = subObj == null ? Profiles.isHundUrl(src) : subObj.optBoolean("send_hwid", Profiles.isHundUrl(src));
       String customUa = subObj == null ? "" : subObj.optString("user_agent", "");
       int toSec = subObj == null ? 10 : subObj.optInt("timeout_sec", 10);
       feed = Profiles.loadWithPrefs(src, id, sendH, customUa, toSec);
@@ -1531,6 +1543,7 @@ public class Home extends Activity {
         lib.put(storedUrl, feed.rows, k < 0);
         JSONObject book = lib.items.get(k < 0 ? lib.active : k);
         book.put("meta", feed.info);
+        if (k < 0 && !book.has("send_hwid")) book.put("send_hwid", Profiles.isHundUrl(storedUrl));
         if (!book.optBoolean("renamed") && !feed.info.optString("title").isEmpty()) {
          book.put("title", feed.info.getString("title"));
         }
@@ -2098,32 +2111,18 @@ public class Home extends Activity {
  }
 
  void openUpdates() {
-  final String src = store.getString("update_url", Updater.DEFAULT_SOURCE);
   new Sheet(this, "Обновления", BG, TEXT, DIM, ACCENT, LIGHT)
-   .message("Текущая версия: " + Updater.currentVersion(this) + "\nИсточник: " + src)
+   .message("Текущая версия: " + Updater.currentVersion(this) + "\nРепозиторий: HundredLTD/HundredOne")
    .item(Symbol.REFRESH, "Проверить сейчас", null, false, false, new Runnable() {
     public void run() { checkUpdate(true); }
    })
    .item(Symbol.CHECK, "Автопроверка при запуске: " + (store.getBoolean("auto_update", true) ? "Вкл" : "Выкл"), null, store.getBoolean("auto_update", true), false, new Runnable() {
     public void run() { store.edit().putBoolean("auto_update", !store.getBoolean("auto_update", true)).apply(); }
-   })
-   .item(Symbol.LINK, "Указать источник обновлений", "Публичный owner/repo или URL JSON-манифеста", false, false, new Runnable() {
-    public void run() {
-     Sheet in = new Sheet(Home.this, "Источник обновлений", BG, TEXT, DIM, ACCENT, LIGHT);
-     final EditText et = in.inputField(src, "HundredLTD/HundredOne или https://.../latest.json", InputType.TYPE_CLASS_TEXT);
-     in.button("Сохранить", true, new Runnable() {
-      public void run() {
-       String v = et.getText().toString().trim();
-       store.edit().putString("update_url", v.isEmpty() ? Updater.DEFAULT_SOURCE : v).apply();
-       toast("Сохранено");
-      }
-     }).show();
-    }
    }).show();
  }
 
  void checkUpdate(final boolean manual) {
-  final String src = store.getString("update_url", Updater.DEFAULT_SOURCE);
+  final String src = Updater.DEFAULT_SOURCE;
   pool.execute(new Runnable() {
    public void run() {
     try {
@@ -2154,7 +2153,7 @@ public class Home extends Activity {
           dl.view(lbl, 8);
           dl.view(bar, 12);
           dl.show();
-          Updater.downloadAndInstall(Home.this, info.url, pool, bar, lbl, new Runnable() {
+          Updater.downloadAndInstall(Home.this, info, pool, bar, lbl, new Runnable() {
            public void run() { try { dl.dialog.dismiss(); } catch (Exception ignored) {} }
           });
          }

@@ -7,11 +7,12 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.io.*;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 
-/** Проверка и установка обновлений из GitHub Releases или JSON-манифеста */
+/** Безопасная проверка и установка обновлений (лимит JSON, HTTPS, атомарный tmp и SHA-256) */
 final class Updater {
  static final String DEFAULT_SOURCE = "https://api.github.com/repos/HundredLTD/HundredOne/releases/latest";
 
@@ -19,7 +20,8 @@ final class Updater {
   final String version;
   final String url;
   final String notes;
-  Info(String v, String u, String n) { version = v; url = u; notes = n; }
+  final String sha256;
+  Info(String v, String u, String n, String h) { version = v; url = u; notes = n; sha256 = h; }
  }
 
  static int compareVersions(String a, String b) {
@@ -40,7 +42,7 @@ final class Updater {
 
  static String currentVersion(Context ctx) {
   try { return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName; }
-  catch (Exception e) { return "0.9"; }
+  catch (Exception e) { return "1.0.1"; }
  }
 
  static Info fetchLatest(String sourceUrl) throws Exception {
@@ -48,73 +50,84 @@ final class Updater {
   if (url.matches("[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+")) {
    url = "https://api.github.com/repos/" + url + "/releases/latest";
   }
+  if (!url.startsWith("https://")) throw new IOException("Нужен HTTPS");
   HttpsURLConnection c = (HttpsURLConnection) new URL(url).openConnection();
   c.setInstanceFollowRedirects(true);
   c.setConnectTimeout(8000);
   c.setReadTimeout(10000);
   c.setRequestProperty("Accept", "application/vnd.github+json, application/json");
-  c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.0");
+  c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.1");
   try {
    int code = c.getResponseCode();
    if (code != 200) throw new IOException("HTTP " + code);
+   if (!"https".equalsIgnoreCase(c.getURL().getProtocol())) throw new IOException("Нужен HTTPS");
    ByteArrayOutputStream out = new ByteArrayOutputStream();
    try (InputStream in = c.getInputStream()) {
     byte[] buf = new byte[8192];
     int n;
-    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+    while ((n = in.read(buf)) != -1) {
+     if (out.size() + n > 2 * 1024 * 1024) throw new IOException("Манифест слишком большой");
+     out.write(buf, 0, n);
+    }
    }
    JSONObject j = new JSONObject(out.toString("UTF-8"));
-   // GitHub Release формат
    if (j.has("tag_name")) {
     String tag = j.optString("tag_name", "").replaceFirst("^[vV]", "");
     String notes = j.optString("body", "");
-    String apkUrl = "";
+    String apkUrl = "", sha = "";
     JSONArray assets = j.optJSONArray("assets");
     if (assets != null) {
      for (int i = 0; i < assets.length(); i++) {
       JSONObject a = assets.getJSONObject(i);
       if (a.optString("name", "").toLowerCase().endsWith(".apk")) {
        apkUrl = a.optString("browser_download_url", "");
+       String dig = a.optString("digest", "");
+       if (dig.startsWith("sha256:")) sha = dig.substring(7).trim();
        break;
       }
      }
     }
-    if (tag.isEmpty() || apkUrl.isEmpty()) throw new IOException("В релизе нет APK");
-    return new Info(tag, apkUrl, notes);
+    if (tag.isEmpty() || !apkUrl.startsWith("https://")) throw new IOException("В релизе нет корректного APK");
+    return new Info(tag, apkUrl, notes, sha);
    }
-   // Обычный JSON-манифест {"version": "0.10", "url": "https://...", "notes": "..."}
    String ver = j.optString("version", j.optString("versionName", ""));
    String dl = j.optString("url", j.optString("apk", ""));
-   if (ver.isEmpty() || dl.isEmpty()) throw new IOException("Неверный формат манифеста");
-   return new Info(ver, dl, j.optString("notes", ""));
+   String sha = j.optString("sha256", "");
+   if (ver.isEmpty() || !dl.startsWith("https://")) throw new IOException("Неверный формат манифеста");
+   return new Info(ver, dl, j.optString("notes", ""), sha);
   } finally {
    c.disconnect();
   }
  }
 
- static void downloadAndInstall(final Activity act, final String apkUrl, ExecutorService pool,
+ static void downloadAndInstall(final Activity act, final Info info, ExecutorService pool,
    final ProgressBar bar, final TextView label, final Runnable onDone) {
   pool.execute(new Runnable() {
    public void run() {
+    File tmp = new File(act.getCacheDir(), "update.apk.tmp");
     File out = new File(act.getCacheDir(), "update.apk");
     HttpsURLConnection c = null;
     try {
-     if (apkUrl == null || !apkUrl.startsWith("https://")) throw new IOException("Только HTTPS");
-     c = (HttpsURLConnection) new URL(apkUrl).openConnection();
+     if (info.url == null || !info.url.startsWith("https://")) throw new IOException("Только HTTPS");
+     c = (HttpsURLConnection) new URL(info.url).openConnection();
      c.setInstanceFollowRedirects(true);
      c.setConnectTimeout(10000);
      c.setReadTimeout(30000);
-     c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.0");
+     c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.1");
      int code = c.getResponseCode();
      if (code != 200) throw new IOException("HTTP " + code);
+     if (!"https".equalsIgnoreCase(c.getURL().getProtocol())) throw new IOException("Нужен HTTPS");
+
+     MessageDigest md = MessageDigest.getInstance("SHA-256");
      final long total = c.getContentLengthLong();
      long got = 0;
-     try (InputStream in = c.getInputStream(); FileOutputStream fos = new FileOutputStream(out)) {
+     try (InputStream in = c.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
       byte[] buf = new byte[16384];
       int n;
       long lastUi = 0;
       while ((n = in.read(buf)) != -1) {
        fos.write(buf, 0, n);
+       md.update(buf, 0, n);
        got += n;
        if (got > 150L * 1024 * 1024) throw new IOException("APK слишком большой");
        long now = System.currentTimeMillis();
@@ -136,7 +149,24 @@ final class Updater {
        }
       }
      }
-     AppLog.i("Update", "APK загружен: " + (out.length() / 1024) + " KB");
+
+     if (info.sha256 != null && !info.sha256.isEmpty()) {
+      byte[] dig = md.digest();
+      StringBuilder hex = new StringBuilder(64);
+      for (byte b : dig) {
+       String h = Integer.toHexString(b & 0xff);
+       if (h.length() == 1) hex.append('0');
+       hex.append(h);
+      }
+      if (!hex.toString().equalsIgnoreCase(info.sha256)) {
+       throw new IOException("Контрольная сумма SHA-256 не совпала");
+      }
+     }
+
+     if (out.exists()) out.delete();
+     if (!tmp.renameTo(out)) throw new IOException("Не удалось сохранить APK");
+
+     AppLog.i("Update", "APK проверен и готов: " + (out.length() / 1024) + " KB");
      act.runOnUiThread(new Runnable() {
       public void run() {
        onDone.run();
@@ -144,6 +174,7 @@ final class Updater {
       }
      });
     } catch (final Exception e) {
+     if (tmp.exists()) tmp.delete();
      AppLog.e("Update", "Ошибка скачивания: " + e.getMessage());
      act.runOnUiThread(new Runnable() {
       public void run() {

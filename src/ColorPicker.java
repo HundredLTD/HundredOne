@@ -240,22 +240,21 @@ final class ColorPicker {
    stroke.setColor(strokeColor);
   }
 
+  BitmapShader checker;
   protected void onDraw(Canvas c) {
    float w = getWidth(), h = getHeight();
-   clip.reset();
-   clip.addRoundRect(0, 0, w, h, radius, radius, Path.Direction.CW);
-   c.save();
-   c.clipPath(clip);
-   int cell = 18;
-   for (int y = 0; y < h; y += cell) {
-    for (int x = 0; x < w; x += cell) {
-     p.setColor(((x / cell + y / cell) % 2 == 0) ? 0xff444444 : 0xff777777);
-     c.drawRect(x, y, x + cell, y + cell, p);
-    }
+   if (checker == null) {
+    Bitmap tile = Bitmap.createBitmap(new int[]{0xff444444, 0xff777777, 0xff777777, 0xff444444}, 2, 2, Bitmap.Config.ARGB_8888);
+    checker = new BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+    Matrix m = new Matrix();
+    m.setScale(10f, 10f);
+    checker.setLocalMatrix(m);
    }
+   p.setShader(checker);
+   c.drawRoundRect(0, 0, w, h, radius, radius, p);
+   p.setShader(null);
    p.setColor(color);
-   c.drawRect(0, 0, w, h, p);
-   c.restore();
+   c.drawRoundRect(0, 0, w, h, radius, radius, p);
    c.drawRoundRect(1, 1, w - 1, h - 1, radius, radius, stroke);
   }
  }

@@ -2,7 +2,7 @@ package work.hund.one;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** Кольцевой буфер логов для удобной диагностики без засорения памяти */
+/** Кольцевой буфер логов с маскировкой секретов и адресов */
 final class AppLog {
  private static final int MAX_LINES = 240;
  private static final ArrayDeque<String> LINES = new ArrayDeque<String>();
@@ -21,10 +21,11 @@ final class AppLog {
  }
 
  static synchronized String dump() {
+  if (LINES.isEmpty()) return "Xray: " + xrayVersion + "\nЛогов пока нет\n";
   StringBuilder sb = new StringBuilder();
   sb.append("Xray: ").append(xrayVersion).append('\n');
   for (String l : LINES) sb.append(l).append('\n');
-  return sb.length() == 0 ? "Логов пока нет" : sb.toString();
+  return sb.toString();
  }
 
  static synchronized void clear() { LINES.clear(); }
@@ -33,6 +34,6 @@ final class AppLog {
   if (json == null) return "";
   return json
    .replaceAll("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "****-UUID-****")
-   .replaceAll("(\"(?:password|publicKey|privateKey|auth|pass|shortId)\"\\s*:\\s*\")[^\"]+(\")", "$1***$2");
+   .replaceAll("(\"(?:password|publicKey|public_key|privateKey|private_key|auth|pass|shortId|short_id|address|server|serverName|server_name|sni|username|user|id)\"\\s*:\\s*\")[^\"]+(\")", "$1***$2");
  }
 }

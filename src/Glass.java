@@ -10,7 +10,9 @@ final class Glass extends LinearLayout {
  boolean gradientOn = true;
  Bitmap photo;
  final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
- Shader sky;
+ final Matrix mat1 = new Matrix();
+ final Matrix mat2 = new Matrix();
+ Shader skyA, skyB;
 
  Glass(Context context, int bg, int accent) {
   super(context);
@@ -36,7 +38,10 @@ final class Glass extends LinearLayout {
 
  void setShift(float s) {
   shift = s;
-  rebuildShader(getWidth(), getHeight());
+  float dx = (float) Math.sin(shift * Math.PI * 2.0) * getWidth() * 0.16f;
+  float dy = (float) Math.cos(shift * Math.PI * 2.0) * getHeight() * 0.10f;
+  if (skyA != null) { mat1.setTranslate(dx, dy); skyA.setLocalMatrix(mat1); }
+  if (skyB != null) { mat2.setTranslate(-dx, -dy); skyB.setLocalMatrix(mat2); }
   invalidate();
  }
 
@@ -94,13 +99,10 @@ final class Glass extends LinearLayout {
   int cA = gradientOn ? (idx == 0 ? ink : p1[idx]) : ink;
   int cB = gradientOn ? (idx == 0 ? ink2 : p2[idx]) : ink;
   boolean isLight = base == 0xfff3f6fc;
-  float dx = (float) Math.sin(shift * Math.PI * 2.0) * 0.16f;
-  float dy = (float) Math.cos(shift * Math.PI * 2.0) * 0.10f;
   int a1 = isLight ? 58 : (scene == 0 ? 78 : 126);
   int a2 = isLight ? 44 : (scene == 0 ? 64 : 92);
-  Shader a = new RadialGradient(w * (0.82f + dx), h * (0.10f + dy), w * 1.05f, alpha(cA, a1), alpha(cA, 0), Shader.TileMode.CLAMP);
-  Shader b = new RadialGradient(w * (0.18f - dx), h * (0.82f - dy), w * 0.98f, alpha(cB, a2), alpha(cB, 0), Shader.TileMode.CLAMP);
-  sky = new ComposeShader(a, b, PorterDuff.Mode.SRC_OVER);
+  skyA = new RadialGradient(w * 0.82f, h * 0.10f, w * 1.05f, alpha(cA, a1), alpha(cA, 0), Shader.TileMode.CLAMP);
+  skyB = new RadialGradient(w * 0.18f, h * 0.82f, w * 0.98f, alpha(cB, a2), alpha(cB, 0), Shader.TileMode.CLAMP);
  }
 
  protected void onSizeChanged(int w, int h, int ow, int oh) {
@@ -117,19 +119,19 @@ final class Glass extends LinearLayout {
    float x = (getWidth() - dw) / 2f;
    float y = (getHeight() - dh) / 2f;
    c.drawBitmap(photo, null, new RectF(x, y, x + dw, y + dh), null);
-   if (gradientOn && sky != null) {
-    paint.setShader(sky);
+   if (gradientOn && skyA != null && skyB != null) {
     paint.setAlpha(110);
-    c.drawPaint(paint);
+    paint.setShader(skyA); c.drawPaint(paint);
+    paint.setShader(skyB); c.drawPaint(paint);
     paint.setAlpha(255);
     paint.setShader(null);
    }
    c.drawColor(base == 0xfff3f6fc ? alpha(0xffffff, photoDim) : alpha(0x000000, photoDim));
    return;
   }
-  if (sky != null) {
-   paint.setShader(sky);
-   c.drawPaint(paint);
+  if (skyA != null && skyB != null) {
+   paint.setShader(skyA); c.drawPaint(paint);
+   paint.setShader(skyB); c.drawPaint(paint);
    paint.setShader(null);
   }
   if (base != Color.BLACK) {

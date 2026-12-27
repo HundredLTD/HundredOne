@@ -29,6 +29,7 @@ public class CameraScan extends Activity {
  String cameraId;
  boolean torchOn, found;
  long lastScanMs;
+ byte[] yBuf, rowBuf;
  int accent = 0xff58efb9;
  final QRCodeReader qrReader = new QRCodeReader();
  ValueAnimator scanAnim;
@@ -204,11 +205,11 @@ public class CameraScan extends Activity {
       Image.Plane plane = img.getPlanes()[0];
       ByteBuffer buf = plane.getBuffer();
       int rowStride = plane.getRowStride();
-      byte[] yData = new byte[w * h];
+      if (yBuf == null || yBuf.length != w * h) yBuf = new byte[w * h]; byte[] yData = yBuf;
       if (rowStride == w) {
        buf.get(yData, 0, Math.min(yData.length, buf.remaining()));
       } else {
-       byte[] row = new byte[rowStride];
+       if (rowBuf == null || rowBuf.length < rowStride) rowBuf = new byte[rowStride]; byte[] row = rowBuf;
        for (int y = 0; y < h; y++) {
         int copy = Math.min(w, buf.remaining());
         int read = Math.min(rowStride, buf.remaining());
@@ -304,21 +305,25 @@ public class CameraScan extends Activity {
   ScanOverlay(android.content.Context ctx, int accent) {
    super(ctx);
    this.accent = accent;
-   setLayerType(LAYER_TYPE_SOFTWARE, null);
-   clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+   clear.setColor(0x99000000);
    line.setColor(accent);
    line.setStrokeWidth(5f);
    line.setStrokeCap(Paint.Cap.ROUND);
   }
 
+  final Path scrimPath = new Path();
+  final RectF r = new RectF();
   protected void onDraw(Canvas c) {
    float w = getWidth(), h = getHeight();
-   c.drawColor(0x99000000);
    float box = Math.min(w, h) * 0.66f;
    float left = (w - box) / 2f;
    float top = (h - box) / 2f - h * 0.04f;
-   RectF r = new RectF(left, top, left + box, top + box);
-   c.drawRoundRect(r, 34, 34, clear);
+   r.set(left, top, left + box, top + box);
+   scrimPath.reset();
+   scrimPath.addRect(0, 0, w, h, Path.Direction.CW);
+   scrimPath.addRoundRect(r, 34, 34, Path.Direction.CW);
+   scrimPath.setFillType(Path.FillType.EVEN_ODD);
+   c.drawPath(scrimPath, clear);
    paint.setStyle(Paint.Style.STROKE);
    paint.setColor(accent);
    paint.setStrokeWidth(4f);

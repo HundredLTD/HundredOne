@@ -12,7 +12,7 @@ class Profiles {
  static volatile String deviceOs = "Android";
  static volatile String verOs = "";
  static volatile String deviceModel = "";
- static final String APP_VER = "1.0.0";
+ static final String APP_VER = "1.0.1";
 
  static void applyDeviceHeaders(HttpsURLConnection c, String id) {
   c.setRequestProperty("x-hwid", id);
@@ -135,8 +135,8 @@ class Profiles {
   c.setConnectTimeout(toMs);
   c.setReadTimeout(toMs);
   String ua = isHund
-    ? "HundredOne-App/1.0.0 (Android; Happ-compatible)"
-    : "v2rayNG/1.9.10 (HundredOne-App/1.0.0)";
+    ? "HundredOne-App/1.0.1 (Android; Happ-compatible)"
+    : "v2rayNG/1.9.10 (HundredOne-App/1.0.1)";
   c.setRequestProperty("User-Agent", ua);
   if (sendHwid) applyDeviceHeaders(c, id);
   if (isHund) c.setRequestProperty("Accept", "application/json");

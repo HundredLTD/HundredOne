@@ -33,8 +33,17 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
  CoreController core;
  ParcelFileDescriptor tun;
 
+ private static String validDns(String raw) {
+  if (raw == null) return "1.1.1.1";
+  String s = raw.trim();
+  if (s.matches("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$") || s.matches("^[0-9a-fA-F:]+$")) return s;
+  return "1.1.1.1";
+ }
+
  private void updateNotification(String text) {
+  if (closing || state <= 0) return;
   NotificationManager nm = getSystemService(NotificationManager.class);
+  if (nm == null) return;
   Notification n = new Notification.Builder(this, "vpn")
    .setSmallIcon(R.drawable.ic_stat)
    .setContentTitle("Hundred One" + (selected.isEmpty() ? "" : " · " + selected))
@@ -52,13 +61,15 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
   String[] urls = new String[]{"https://cp.cloudflare.com/generate_204", "https://www.gstatic.com/generate_204"};
   for (String url : urls) {
    if (closing || state != 2 || SESSION_GEN.get() != gen) return;
+   final CoreController c = core;
+   if (proxyMode && c == null) {
+    detail = "Прокси · 127.0.0.1:" + SOCKS_PORT;
+    return;
+   }
+   if (c == null) return;
    try {
-    if (proxyMode && core == null) {
-     detail = "Прокси · 127.0.0.1:" + SOCKS_PORT;
-     return;
-    }
-    long delay = core.measureDelay(url);
-    if (delay >= 0 && SESSION_GEN.get() == gen) {
+    long delay = c.measureDelay(url);
+    if (delay >= 0 && SESSION_GEN.get() == gen && !closing) {
      AppLog.i("Verify", selected + " HTTPS=" + delay + "ms");
      detail = (proxyMode ? "Прокси · " : "HTTPS · ") + delay + " мс";
      updateNotification(detail);
@@ -66,23 +77,37 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
     }
    } catch (Exception ignored) {}
   }
-  if (SESSION_GEN.get() == gen && state == 2) {
+  if (SESSION_GEN.get() == gen && state == 2 && !closing) {
    detail = proxyMode ? ("Прокси · 127.0.0.1:" + SOCKS_PORT) : "HTTPS не отвечает · смени сервер";
   }
  }
 
  public int onStartCommand(Intent i, int flags, int id) {
-  if (i == null || "stop".equals(i.getAction())) {
+  if (i != null && "stop".equals(i.getAction())) {
    AppLog.i("Tunnel", "Остановка VPN...");
    forceShutdown();
    stopSelf();
    return START_NOT_STICKY;
   }
 
-  final boolean isSwitch = "switch".equals(i.getAction());
-  final int targetIndex = i.getIntExtra("index", -1);
-  final String targetName = i.getStringExtra("name") == null ? "" : i.getStringExtra("name");
+  final boolean alwaysOn = i == null || "android.net.VpnService".equals(i.getAction());
+  final boolean isSwitch = i != null && "switch".equals(i.getAction());
+  SharedPreferences prefs0 = getSharedPreferences("private", 0);
+  int idx = i != null && i.hasExtra("index") ? i.getIntExtra("index", -1) : -1;
+  String name = i != null && i.getStringExtra("name") != null ? i.getStringExtra("name") : "";
 
+  if (alwaysOn || idx < 0) {
+   try {
+    Library lib0 = new Library(prefs0.getString("library", "[]"), prefs0.getInt("active", 0));
+    JSONObject cur = lib0.current();
+    if (cur == null || lib0.rows().length() == 0) { stopSelf(); return START_NOT_STICKY; }
+    idx = Math.min(lib0.rows().length() - 1, Math.max(0, cur.optInt("index")));
+    name = lib0.rows().getJSONObject(idx).optString("name", "");
+   } catch (Exception e) { stopSelf(); return START_NOT_STICKY; }
+  }
+
+  final int targetIndex = idx;
+  final String targetName = name;
   if (!isSwitch && state > 0) return START_NOT_STICKY;
 
   final int gen = SESSION_GEN.incrementAndGet();
@@ -124,6 +149,8 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
      int mtu = prefs.getInt("mtu", 1400);
      int engine = prefs.getInt("engine", 0);
      boolean wantProxy = prefs.getBoolean("proxy_only", false);
+     boolean lanAccess = prefs.getBoolean("lan_access", false);
+     String lanPass = prefs.getString("lan_pass", "");
      proxyMode = wantProxy;
 
      detail = "Чтение профиля…";
@@ -135,27 +162,43 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
       detail = "Запуск sing-box…";
       box = new Box();
       File sb = new File(getApplicationInfo().nativeLibraryDir, "libsingbox.so");
-      if (wantProxy) box.startProxyOnly(sb, row, SOCKS_PORT, HTTP_PORT);
+      if (wantProxy) box.startProxyOnly(sb, row, SOCKS_PORT, HTTP_PORT, lanAccess, lanPass);
       else cfg = box.start(sb, row, mtu);
      } else {
       JSONObject source = engine == 2 ? Profiles.single(row) : row;
       cfg = wantProxy ? Profiles.configProxyOnly(source, SOCKS_PORT, HTTP_PORT) : Profiles.config(source, mtu);
       Profiles.applyAdvanced(cfg, prefs, wantProxy);
+      if (wantProxy && lanAccess && !lanPass.isEmpty()) {
+       JSONArray ins = cfg.optJSONArray("inbounds");
+       for (int ii = 0; ins != null && ii < ins.length(); ii++) {
+        JSONObject ib = ins.optJSONObject(ii);
+        if (ib == null) continue;
+        if ("socks".equals(ib.optString("protocol"))) {
+         ib.put("settings", new JSONObject().put("auth", "password").put("udp", true)
+           .put("accounts", new JSONArray().put(new JSONObject().put("user", "one").put("pass", lanPass))));
+        } else if ("http".equals(ib.optString("protocol"))) {
+         ib.put("settings", new JSONObject()
+           .put("accounts", new JSONArray().put(new JSONObject().put("user", "one").put("pass", lanPass))));
+        }
+       }
+      }
      }
 
-     // Всегда пересоздаём tun ДО закрытия старого — бесшовная подмена без утечек и без EBADF!
      if (!wantProxy) {
       detail = isSwitch ? "Переключение…" : "Создание VPN…";
+      String dnsIp = validDns(prefs.getString("dns", "1.1.1.1"));
       Builder builder = new Builder()
        .setSession("Hundred One")
        .setMtu(mtu)
        .addAddress("10.77.0.2", 30)
        .addRoute("0.0.0.0", 0)
-       .addDnsServer(prefs.getString("dns", "1.1.1.1"))
+       .addAddress("fd00:101::2", 126)
+       .addRoute("::", 0)
+       .addDnsServer(dnsIp)
        .addDisallowedApplication(getPackageName());
-      for (String name : prefs.getStringSet("bypass", Collections.<String>emptySet())) {
-       if (!name.equals(getPackageName())) {
-        try { builder.addDisallowedApplication(name); }
+      for (String bName : prefs.getStringSet("bypass", Collections.<String>emptySet())) {
+       if (!bName.equals(getPackageName())) {
+        try { builder.addDisallowedApplication(bName); }
         catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
        }
       }
@@ -185,7 +228,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
      since = android.os.SystemClock.elapsedRealtime();
      meter = new Meter(since);
      lastError = "";
-     detail = wantProxy ? ("Прокси · 127.0.0.1:" + SOCKS_PORT) : "Проверяю HTTPS…";
+     detail = wantProxy ? ("Прокси · " + (lanAccess ? "0.0.0.0:" : "127.0.0.1:") + SOCKS_PORT) : "Проверяю HTTPS…";
      state = 2;
      updateNotification(detail);
 
@@ -204,6 +247,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
         detail = "Ядро остановилось";
         lastError = box != null ? box.lastOutput : "core stopped";
         state = -1;
+        forceShutdown();
         stopSelf();
         return;
        }
@@ -211,7 +255,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
         try {
          long nowMs = android.os.SystemClock.elapsedRealtime();
          meter.add(core.queryAllOutboundTrafficStats(), nowMs);
-         if (nowMs - lastNotif >= 2000) {
+         if (nowMs - lastNotif >= 2000 && !closing) {
           lastNotif = nowMs;
           String base = detail.isEmpty() ? "Подключено" : detail;
           updateNotification(base + " · ↓ " + Meter.bytes(meter.down) + "/с  ↑ " + Meter.bytes(meter.up) + "/с");
@@ -221,6 +265,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
       }
      }, 1, 1, TimeUnit.SECONDS);
     } catch (Exception | LinkageError e) {
+     stopCoreOnly();
      if (closing || SESSION_GEN.get() != gen) return;
      lastError = e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
      AppLog.e("Tunnel", lastError);
@@ -231,11 +276,18 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
      else if (e instanceof LinkageError) detail = "Ошибка библиотеки ядра";
      else detail = "Не удалось запустить · проверь лог";
      state = -1;
+     stopForeground(STOP_FOREGROUND_REMOVE);
      stopSelf();
     }
    }
   });
   return START_NOT_STICKY;
+ }
+
+ public void onRevoke() {
+  AppLog.i("Tunnel", "VPN отозван системой");
+  forceShutdown();
+  stopSelf();
  }
 
  private void forceShutdown() {
@@ -247,7 +299,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
   if (t != null) {
    try { t.close(); } catch (Exception ignored) {}
   }
-  stopForeground(true);
+  stopForeground(STOP_FOREGROUND_REMOVE);
   NotificationManager nm = getSystemService(NotificationManager.class);
   if (nm != null) nm.cancel(1);
   final CoreController c = core;
@@ -256,16 +308,18 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
   box = null;
   state = 0;
   detail = "";
-  if (b != null) {
-   try { b.stop(); } catch (Exception ignored) {}
-  }
-  if (c != null) {
-   new Thread(new Runnable() {
-    public void run() {
-     try { c.stopLoop(); } catch (Exception ignored) {}
+  final CountDownLatch latch = new CountDownLatch(1);
+  stopLatch = latch;
+  new Thread(new Runnable() {
+   public void run() {
+    try {
+     if (b != null) try { b.stop(); } catch (Exception ignored) {}
+     if (c != null) try { c.stopLoop(); } catch (Exception ignored) {}
+    } finally {
+     latch.countDown();
     }
-   }, "vpn-stop").start();
-  }
+   }
+  }, "vpn-stop").start();
  }
 
  private void stopCoreOnly() {

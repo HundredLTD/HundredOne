@@ -11,8 +11,9 @@ final class Feed {
   if (raw == null) return "";
   try {
    if (raw.startsWith("base64:")) {
-    String encoded = raw.substring(7).trim();
-    raw = new String(Base64.getDecoder().decode(encoded.replace('-', '+').replace('_', '/')), StandardCharsets.UTF_8);
+    String encoded = raw.substring(7).trim().replaceAll("\\s+", "").replace('-', '+').replace('_', '/');
+    while (encoded.length() % 4 != 0) encoded += "=";
+    raw = new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
    }
    raw = raw.replaceAll("[\\p{Cntrl}&&[^\\n]]", "").trim();
    return raw.length() > limit ? raw.substring(0, limit) + "…" : raw;
