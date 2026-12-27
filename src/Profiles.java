@@ -1,5 +1,6 @@
 package work.hund.one;
 import android.content.Context;
+import android.content.SharedPreferences;
 import org.json.*;
 import java.io.*;
 import java.net.*;
@@ -11,7 +12,8 @@ class Profiles {
  static volatile String deviceOs = "Android";
  static volatile String verOs = "";
  static volatile String deviceModel = "";
- static final String APP_VER = "1.0.2";
+ static final String APP_VER = "1.0.0";
+
  static void applyDeviceHeaders(HttpsURLConnection c, String id) {
   c.setRequestProperty("x-hwid", id);
   c.setRequestProperty("x-device-os", deviceOs);
@@ -55,82 +57,6 @@ class Profiles {
   }
  }
 
- static void applyAdvanced(JSONObject cfg, android.content.SharedPreferences prefs, boolean proxyOnly) {
-  try {
-   if (proxyOnly && prefs.getBoolean("lan_access", false)) {
-    JSONArray ins = cfg.optJSONArray("inbounds");
-    for (int i = 0; ins != null && i < ins.length(); i++) {
-     JSONObject ib = ins.optJSONObject(i);
-     if (ib != null) ib.put("listen", "0.0.0.0");
-    }
-   }
-   int ipPref = prefs.getInt("ip_pref", 0); // 0=Auto, 1=IPv4, 2=IPv6
-   String domStrat = ipPref == 1 ? "UseIPv4" : (ipPref == 2 ? "UseIPv6" : "");
-   boolean useMux = prefs.getBoolean("enable_mux", false);
-   boolean useFrag = prefs.getBoolean("enable_fragment", false);
-
-   JSONArray outs = cfg.optJSONArray("outbounds");
-   if (outs != null) {
-    for (int i = 0; i < outs.length(); i++) {
-     JSONObject o = outs.optJSONObject(i);
-     if (o == null) continue;
-     String proto = o.optString("protocol");
-     if ("freedom".equals(proto) && !domStrat.isEmpty()) {
-      JSONObject st = o.optJSONObject("settings");
-      if (st == null) st = new JSONObject();
-      st.put("domainStrategy", domStrat);
-      o.put("settings", st);
-     }
-     if ("freedom".equals(proto) && useFrag) {
-      JSONObject st = o.optJSONObject("settings");
-      if (st == null) st = new JSONObject();
-      st.put("fragment", new JSONObject().put("packets", "tlshello").put("length", "100-200").put("interval", "10-20"));
-      o.put("settings", st);
-     }
-     if (useMux && ("vless".equals(proto) || "vmess".equals(proto) || "trojan".equals(proto))) {
-      JSONObject stream = o.optJSONObject("streamSettings");
-      String net = stream == null ? "tcp" : stream.optString("network", "tcp");
-      JSONObject st = o.optJSONObject("settings");
-      String flow = st == null ? "" : st.optString("flow", "");
-      if (!"xhttp".equals(net) && !"splithttp".equals(net) && flow.isEmpty()) {
-       o.put("mux", new JSONObject().put("enabled", true).put("concurrency", 8));
-      }
-     }
-    }
-   }
-   int rMode = prefs.getInt("routing_mode", 0); // 0=как в подписке, 1=всё через VPN
-   if (rMode == 1) {
-    cfg.remove("routing");
-   }
-  } catch (Exception e) {
-   AppLog.e("Config", "applyAdvanced error: " + e.getMessage());
-  }
- }
-
- static Feed loadWithPrefs(String link, String id, boolean sendHwid, String customUa, int timeoutSec) throws Exception {
-  boolean isHund = link.matches("https://api[.]hund[.]work/sub/[a-zA-Z0-9_-]{8,64}(/json)?");
-  String target = isHund ? url(link) : link;
-  if (!target.startsWith("https://")) throw new IllegalArgumentException();
-  HttpsURLConnection c = (HttpsURLConnection) new URL(target).openConnection();
-  c.setInstanceFollowRedirects(!isHund);
-  int toMs = Math.max(3, Math.min(30, timeoutSec)) * 1000;
-  c.setConnectTimeout(toMs);
-  c.setReadTimeout(toMs);
-  String ua = (customUa != null && !customUa.trim().isEmpty())
-    ? customUa.trim()
-    : (isHund ? "HundredOne/1.0.2 (Android; Happ-compatible)" : "v2rayNG/1.9.10 (HundredOne/1.0.2)");
-  c.setRequestProperty("User-Agent", ua);
-  if (sendHwid) applyDeviceHeaders(c, id);
-  if (isHund) c.setRequestProperty("Accept", "application/json");
-  try (InputStream in = c.getInputStream()) {
-   if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
-   if (!"https".equalsIgnoreCase(c.getURL().getProtocol())) throw new IOException("HTTPS required");
-   return readFeed(in, c);
-  } finally {
-   c.disconnect();
-  }
- }
-
  static String protocolSummary(JSONArray rows) {
   Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
   for (int i = 0; i < rows.length(); i++) {
@@ -148,14 +74,22 @@ class Profiles {
   return sb.length() == 0 ? "пусто" : sb.toString();
  }
 
+ static boolean isHundUrl(String link) {
+  return link != null && link.matches("https://api[.]hund[.]work/sub/[a-zA-Z0-9_-]{8,64}(/json)?");
+ }
+
  static String url(String link) {
-  if (!link.matches("https://api[.]hund[.]work/sub/[a-zA-Z0-9_-]{8,64}(/json)?")) {
+  if (!isHundUrl(link)) {
    throw new IllegalArgumentException();
   }
   return link.endsWith("/json") ? link : link + "/json";
  }
 
  static String redeem(String code) throws Exception {
+  return redeem(code, "");
+ }
+
+ static String redeem(String code, String hwid) throws Exception {
   if (!code.matches("[A-Z2-9]{10}")) throw new IllegalArgumentException();
   HttpsURLConnection c = (HttpsURLConnection) new URL("https://cabinet.hund.work/api/cabinet/one/redeem").openConnection();
   c.setInstanceFollowRedirects(false);
@@ -165,8 +99,13 @@ class Profiles {
   c.setRequestMethod("POST");
   c.setRequestProperty("Content-Type", "application/json");
   try {
+   JSONObject payload = new JSONObject().put("code", code);
+   if (hwid != null && !hwid.isEmpty()) {
+    payload.put("hwid", hwid).put("device_os", deviceOs).put("ver_os", verOs)
+           .put("device_model", deviceModel).put("app_version", APP_VER);
+   }
    try (OutputStream out = c.getOutputStream()) {
-    out.write(new JSONObject().put("code", code).toString().getBytes("UTF-8"));
+    out.write(payload.toString().getBytes("UTF-8"));
    }
    if (c.getResponseCode() != 200) throw new IOException();
    try (BufferedReader reader = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
@@ -178,35 +117,40 @@ class Profiles {
  }
 
  static Feed load(String link, String id) throws Exception {
-  HttpsURLConnection c = (HttpsURLConnection) new URL(url(link)).openConnection();
-  c.setInstanceFollowRedirects(false);
-  c.setConnectTimeout(9000);
-  c.setReadTimeout(12000);
-  c.setRequestProperty("User-Agent", "HundredOne/1.0.2 (Android; Happ-compatible)");
-  applyDeviceHeaders(c, id);
-  c.setRequestProperty("Accept", "application/json");
-  try (InputStream in = c.getInputStream()) {
-   if (c.getResponseCode() != 200) throw new IOException();
-   return readFeed(in, c);
-  } finally {
-   c.disconnect();
-  }
+  return loadWithPrefs(link, id, true, "", 10);
  }
 
  static Feed loadAny(String link, String id) throws Exception {
-  if (link.matches("https://api[.]hund[.]work/sub/[a-zA-Z0-9_-]{8,64}(/json)?")) {
-   return load(url(link), id);
-  }
-  if (!link.startsWith("https://")) throw new IllegalArgumentException();
-  HttpsURLConnection c = (HttpsURLConnection) new URL(link).openConnection();
-  c.setInstanceFollowRedirects(true);
-  c.setConnectTimeout(10000);
-  c.setReadTimeout(15000);
-  c.setRequestProperty("User-Agent", "v2rayNG/1.9.10 (HundredOne/1.0.2)");
-  applyDeviceHeaders(c, id);
+  return loadWithPrefs(link, id, true, "", 10);
+ }
+
+ static Feed loadWithPrefs(String link, String id, boolean sendHwid, String customUa, int timeoutSec) throws Exception {
+  boolean isHund = isHundUrl(link);
+  if (isHund && !sendHwid) throw new IOException("Неподдерживаемое приложение");
+  String target = isHund ? url(link) : link;
+  if (!target.startsWith("https://")) throw new IllegalArgumentException();
+  HttpsURLConnection c = (HttpsURLConnection) new URL(target).openConnection();
+  c.setInstanceFollowRedirects(!isHund);
+  int toMs = Math.max(3, Math.min(30, timeoutSec)) * 1000;
+  c.setConnectTimeout(toMs);
+  c.setReadTimeout(toMs);
+  String ua = isHund
+    ? "HundredOne-App/1.0.0 (Android; Happ-compatible)"
+    : "v2rayNG/1.9.10 (HundredOne-App/1.0.0)";
+  c.setRequestProperty("User-Agent", ua);
+  if (sendHwid) applyDeviceHeaders(c, id);
+  if (isHund) c.setRequestProperty("Accept", "application/json");
   try (InputStream in = c.getInputStream()) {
-   if (c.getResponseCode() != 200) throw new IOException();
+   int code = c.getResponseCode();
+   if (code == 403 || code == 426) throw new IOException("Неподдерживаемое приложение");
+   if (code != 200) throw new IOException("HTTP " + code);
+   if (!"https".equalsIgnoreCase(c.getURL().getProtocol())) throw new IOException("Нужен HTTPS");
    return readFeed(in, c);
+  } catch (IOException ex) {
+   int code = 0;
+   try { code = c.getResponseCode(); } catch (Exception ignored) {}
+   if (code == 403 || code == 426) throw new IOException("Неподдерживаемое приложение");
+   throw ex;
   } finally {
    c.disconnect();
   }
@@ -520,17 +464,6 @@ class Profiles {
    JSONObject o = out.getJSONObject(j);
    if (o.optString("tag").isEmpty()) o.put("tag", "one-" + j);
    migrateVlessOutbound(o);
-   if ("vless".equals(o.optString("protocol")) && o.optJSONObject("settings") != null) {
-    JSONArray vn = o.getJSONObject("settings").optJSONArray("vnext");
-    for (int vi = 0; vn != null && vi < vn.length(); vi++) {
-     JSONArray us = vn.getJSONObject(vi).optJSONArray("users");
-     for (int ui = 0; us != null && ui < us.length(); ui++) {
-      JSONObject u = us.getJSONObject(ui);
-      if (u.optString("encryption", "").isEmpty()) u.put("encryption", "none");
-      if (u.has("flow") && u.optString("flow", "").isEmpty()) u.remove("flow");
-     }
-    }
-   }
   }
 
   JSONArray inbounds = new JSONArray();
@@ -561,31 +494,79 @@ class Profiles {
   }
   JSONObject routing = cfg.optJSONObject("routing");
   JSONArray rules = routing == null ? null : routing.optJSONArray("rules");
-  for (int j = 0; rules != null && j < rules.length(); j++) {
-   JSONArray from = rules.getJSONObject(j).optJSONArray("inboundTag");
-   for (int k = 0; from != null && k < from.length(); k++) {
-    if (tags.contains(from.optString(k))) from.put(k, mainTag);
-   }
-  }
-  JSONObject policy = cfg.optJSONObject("policy");
-  if (policy == null) policy = new JSONObject();
-  JSONObject sys = policy.optJSONObject("system");
-  if (sys == null) sys = new JSONObject();
-  policy.put("system", sys.put("statsOutboundUplink", true).put("statsOutboundDownlink", true));
   if (rules != null) {
    JSONArray cleanRules = new JSONArray();
    for (int j = 0; j < rules.length(); j++) {
     JSONObject r = rules.optJSONObject(j);
     if (r == null) continue;
+    JSONArray from = r.optJSONArray("inboundTag");
+    for (int k = 0; from != null && k < from.length(); k++) {
+     if (tags.contains(from.optString(k))) from.put(k, mainTag);
+    }
     if (r.has("domain") && r.optJSONArray("domain") != null && r.optJSONArray("domain").length() == 0) r.remove("domain");
     if (r.has("ip") && r.optJSONArray("ip") != null && r.optJSONArray("ip").length() == 0) r.remove("ip");
     cleanRules.put(r);
    }
    routing.put("rules", cleanRules);
   }
+  JSONObject policy = cfg.optJSONObject("policy");
+  if (policy == null) policy = new JSONObject();
+  JSONObject sys = policy.optJSONObject("system");
+  if (sys == null) sys = new JSONObject();
+  policy.put("system", sys.put("statsOutboundUplink", true).put("statsOutboundDownlink", true));
   return cfg.put("policy", policy)
    .put("stats", new JSONObject())
    .put("log", new JSONObject().put("loglevel", "error"))
    .put("inbounds", inbounds);
+ }
+
+ static void applyAdvanced(JSONObject cfg, SharedPreferences prefs, boolean proxyOnly) {
+  try {
+   if (proxyOnly && prefs.getBoolean("lan_access", false)) {
+    JSONArray ins = cfg.optJSONArray("inbounds");
+    for (int i = 0; ins != null && i < ins.length(); i++) {
+     JSONObject ib = ins.optJSONObject(i);
+     if (ib != null) ib.put("listen", "0.0.0.0");
+    }
+   }
+   int ipPref = prefs.getInt("ip_pref", 0);
+   String domStrat = ipPref == 1 ? "UseIPv4" : (ipPref == 2 ? "UseIPv6" : "");
+   boolean useMux = prefs.getBoolean("enable_mux", false);
+   boolean useFrag = prefs.getBoolean("enable_fragment", false);
+
+   JSONArray outs = cfg.optJSONArray("outbounds");
+   if (outs != null) {
+    for (int i = 0; i < outs.length(); i++) {
+     JSONObject o = outs.optJSONObject(i);
+     if (o == null) continue;
+     String proto = o.optString("protocol");
+     if ("freedom".equals(proto) && !domStrat.isEmpty()) {
+      JSONObject st = o.optJSONObject("settings");
+      if (st == null) st = new JSONObject();
+      st.put("domainStrategy", domStrat);
+      o.put("settings", st);
+     }
+     if ("freedom".equals(proto) && useFrag) {
+      JSONObject st = o.optJSONObject("settings");
+      if (st == null) st = new JSONObject();
+      st.put("fragment", new JSONObject().put("packets", "tlshello").put("length", "100-200").put("interval", "10-20"));
+      o.put("settings", st);
+     }
+     if (useMux && ("vless".equals(proto) || "vmess".equals(proto) || "trojan".equals(proto))) {
+      JSONObject stream = o.optJSONObject("streamSettings");
+      String net = stream == null ? "tcp" : stream.optString("network", "tcp");
+      JSONObject st = o.optJSONObject("settings");
+      String flow = st == null ? "" : st.optString("flow", "");
+      if (!"xhttp".equals(net) && !"splithttp".equals(net) && flow.isEmpty()) {
+       o.put("mux", new JSONObject().put("enabled", true).put("concurrency", 8));
+      }
+     }
+    }
+   }
+   int rMode = prefs.getInt("routing_mode", 0);
+   if (rMode == 1) cfg.remove("routing");
+  } catch (Exception e) {
+   AppLog.e("Config", "applyAdvanced: " + e.getMessage());
+  }
  }
 }

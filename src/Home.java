@@ -66,6 +66,52 @@ public class Home extends Activity {
  }
  String tr(String ru, String en) { return isEn ? en : ru; }
 
+ String getStableHwid() {
+  String aid = "";
+  try {
+   aid = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+  } catch (Exception ignored) {}
+  if (aid == null || aid.trim().isEmpty() || "9774d56d682e549c".equals(aid)) {
+   String saved = store.getString("id", "");
+   if (saved.isEmpty()) {
+    saved = UUID.randomUUID().toString();
+    store.edit().putString("id", saved).apply();
+   }
+   return saved;
+  }
+  try {
+   java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+   byte[] dig = md.digest(("hundredone:hwid:" + getPackageName() + ":" + aid).getBytes("UTF-8"));
+   StringBuilder hex = new StringBuilder(32);
+   for (int i = 0; i < 16; i++) {
+    String hx = Integer.toHexString(dig[i] & 0xff);
+    if (hx.length() == 1) hex.append('0');
+    hex.append(hx);
+   }
+   String out = hex.substring(0, 8) + "-" + hex.substring(8, 12) + "-" + hex.substring(12, 16) + "-" + hex.substring(16, 20) + "-" + hex.substring(20, 32);
+   store.edit().putString("id", out).apply();
+   return out;
+  } catch (Exception e) {
+   return aid;
+  }
+ }
+
+ void installCrashCatcher() {
+  final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+  Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+   public void uncaughtException(Thread t, Throwable e) {
+    try {
+     java.io.StringWriter sw = new java.io.StringWriter();
+     e.printStackTrace(new java.io.PrintWriter(sw));
+     try (java.io.FileOutputStream fos = openFileOutput("crash_last.txt", MODE_PRIVATE)) {
+      fos.write(sw.toString().getBytes("UTF-8"));
+     }
+    } catch (Exception ignored) {}
+    if (prev != null) prev.uncaughtException(t, e);
+   }
+  });
+ }
+
  int interval(JSONObject sub) {
   JSONObject meta = sub.optJSONObject("meta");
   return store.getInt("interval", meta == null ? 1 : meta.optInt("hours", 1));
@@ -143,6 +189,7 @@ public class Home extends Activity {
  public void onCreate(Bundle b) {
   super.onCreate(b);
   store = getSharedPreferences("private", 0);
+  installCrashCatcher();
   Profiles.deviceOs = "Android";
   Profiles.verOs = Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE.replaceAll("[^\\x20-\\x7E]", "").trim();
   String _mfg = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
@@ -1080,8 +1127,8 @@ public class Home extends Activity {
   settingRow(Symbol.LINK, tr("URL-схемы", "URL Schemes"), "hundredone://", new Runnable() {
    public void run() { openSchemes(); }
   });
-  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.2 · Android 9+", new Runnable() {
-   public void run() { toast("Hundred One 1.0.2 · Xray " + AppLog.xrayVersion); }
+  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.0 · Android 9+", new Runnable() {
+   public void run() { toast("Hundred One 1.0.0 · Xray " + AppLog.xrayVersion); }
   });
  }
 
@@ -1173,13 +1220,11 @@ public class Home extends Activity {
 
  void openSubSettings(final int k) {
   final JSONObject sub = lib.items.get(k);
-  final String hwid = store.getString("id", UUID.randomUUID().toString());
-  store.edit().putString("id", hwid).apply();
+  final String hwid = getStableHwid();
   final String[] sortNames = new String[]{"Без сортировки (как в Remnawave)", "По пингу", "По алфавиту"};
   final int sortCur = sub.optInt("sort_mode", 0);
   final boolean sendHwid = sub.optBoolean("send_hwid", true);
   final int timeoutSec = sub.optInt("timeout_sec", 10);
-  final String ua = sub.optString("user_agent", "");
 
   Sheet sh = new Sheet(this, "Настройки подписки", BG, TEXT, DIM, ACCENT, LIGHT);
   sh.message(sub.optString("title") + "\nHWID: " + hwid);
@@ -1203,23 +1248,14 @@ public class Home extends Activity {
   sh.item(Symbol.BOLT, "Подключаться при открытии: " + (sub.optBoolean("connect_on_open", false) ? "Вкл" : "Выкл"), null, sub.optBoolean("connect_on_open", false), false, new Runnable() {
    public void run() { field(sub, "connect_on_open", !sub.optBoolean("connect_on_open", false)); openSubSettings(k); }
   });
-  sh.item(Symbol.SHIELD, "Передавать HWID: " + (sendHwid ? "Вкл" : "Выкл"), "Идентификатор устройства для панели", sendHwid, false, new Runnable() {
+  sh.item(Symbol.SHIELD, "Передавать HWID: " + (sendHwid ? "Вкл" : "Выкл"),
+    "Без HWID обновление подписки будет отклонено", sendHwid, false, new Runnable() {
    public void run() { field(sub, "send_hwid", !sendHwid); openSubSettings(k); }
   });
   sh.item(Symbol.CARD, "Скопировать HWID", hwid, false, false, new Runnable() {
    public void run() {
     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("hwid", hwid));
     toast("HWID скопирован!");
-   }
-  });
-  sh.item(Symbol.TYPE, "User-Agent", ua.isEmpty() ? "По умолчанию (HundredOne/0.11)" : ua, false, false, new Runnable() {
-   public void run() {
-    Sheet in = new Sheet(Home.this, "User-Agent подписки", BG, TEXT, DIM, ACCENT, LIGHT);
-    in.message("Оставь пустым для значения по умолчанию");
-    final EditText et = in.inputField(ua, "Happ/4.8.17/Android", InputType.TYPE_CLASS_TEXT);
-    in.button("Сохранить", true, new Runnable() {
-     public void run() { field(sub, "user_agent", et.getText().toString().trim()); toast("User-Agent сохранён"); }
-    }).show();
    }
   });
   sh.show();
@@ -1230,11 +1266,11 @@ public class Home extends Activity {
   String[] ipNames = new String[]{"Auto", "IPv4", "IPv6"};
   String[] rNames = new String[]{"Как в подписке", "Весь трафик через VPN"};
   String[] pNames = new String[]{"Google", "Cloudflare", "Apple"};
-  final String hwid = store.getString("id", UUID.randomUUID().toString());
+  final String hwid = getStableHwid();
   store.edit().putString("id", hwid).apply();
   File geoip = new File(getFilesDir(), "geoip.dat");
   File geosite = new File(getFilesDir(), "geosite.dat");
-  final String report = "Hundred One 1.0.2 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
+  final String report = "Hundred One 1.0.0 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
     + "\nЯдро: " + engineName() + "\nРежим: " + modeLabel + "\nHWID: " + hwid
     + "\nЛокаций: " + profiles.length() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + "\ngeoip.dat: " + (geoip.length() / 1024) + " KB\ngeosite.dat: " + (geosite.length() / 1024) + " KB"
@@ -1290,13 +1326,6 @@ public class Home extends Activity {
     public void run() {
      getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("hwid", hwid));
      toast("HWID скопирован!");
-    }
-   })
-   .item(Symbol.REFRESH, "Сбросить HWID", "Сгенерировать новый идентификатор установки", false, true, new Runnable() {
-    public void run() {
-     String next = UUID.randomUUID().toString();
-     store.edit().putString("id", next).apply();
-     toast("Новый HWID создан");
     }
    })
    .item(Symbol.LOCK, store.getBoolean("flag_secure", false) ? "Скриншоты: запрещены" : "Скриншоты: разрешены", "Переключить FLAG_SECURE", false, false, new Runnable() {
@@ -1465,7 +1494,7 @@ public class Home extends Activity {
   if (k < 0 && (source == null || source.isEmpty())) { toast("Пустое поле"); return; }
   busy = true;
   refresh();
-  final String id = store.getString("id", UUID.randomUUID().toString());
+  final String id = getStableHwid();
   store.edit().putString("id", id).apply();
 
   pool.execute(new Runnable() {
@@ -1490,7 +1519,7 @@ public class Home extends Activity {
       storedUrl = src.matches("https://api[.]hund[.]work/sub/[a-zA-Z0-9_-]{8,64}(/json)?")
         ? Profiles.url(src).replaceFirst("/json$", "") : src;
      } else {
-      String redeemed = Profiles.redeem(src.toUpperCase(Locale.ROOT).replaceAll("[\\s-]", ""));
+      String redeemed = Profiles.redeem(src.toUpperCase(Locale.ROOT).replaceAll("[\\s-]", ""), id);
       storedUrl = Profiles.url(redeemed).replaceFirst("/json$", "");
       feed = Profiles.loadWithPrefs(storedUrl, id, true, "", 10);
      }
@@ -1515,13 +1544,14 @@ public class Home extends Activity {
        } catch (Exception e) { toast("Ошибка сохранения"); }
       }
      });
-    } catch (Exception e) {
+    } catch (final Exception e) {
+     final String errMsg = e.getMessage() == null ? "" : e.getMessage();
      runOnUiThread(new Runnable() {
       public void run() {
        if (!isDestroyed()) {
         busy = false;
         refresh();
-        toast("Не удалось добавить. Проверь код, ссылку и сеть.");
+        toast(errMsg.contains("Неподдерживаемое приложение") ? "Неподдерживаемое приложение" : "Не удалось добавить. Проверь код, ссылку и сеть.");
        }
       }
      });
