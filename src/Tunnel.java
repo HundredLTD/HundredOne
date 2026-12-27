@@ -153,7 +153,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
      int engine = prefs.getInt("engine", 0);
      boolean wantProxy = !alwaysOn && prefs.getBoolean("proxy_only", false);
      String lanPass = prefs.getString("lan_pass", "");
-     boolean lanAccess = prefs.getBoolean("lan_access", false) && !lanPass.isEmpty();
+     boolean lanAccess = prefs.getBoolean("lan_access", false) && !lanPass.trim().isEmpty();
      proxyMode = wantProxy;
 
      detail = "Чтение профиля…";
@@ -296,7 +296,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
   if (closing && core == null && box == null && tun == null) return;
   closing = true;
   SESSION_GEN.incrementAndGet();
-  if (statsTask != null) { statsTask.cancel(true); statsTask = null; }
+  if (statsTask != null) { statsTask.cancel(false); statsTask = null; }
   final ParcelFileDescriptor t = tun;
   tun = null;
   if (t != null) {

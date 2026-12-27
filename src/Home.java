@@ -1161,8 +1161,8 @@ public class Home extends Activity {
   settingRow(Symbol.LINK, tr("URL-схемы", "URL Schemes"), "hundredone://", new Runnable() {
    public void run() { openSchemes(); }
   });
-  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.2 · Android 9+", new Runnable() {
-   public void run() { toast("Hundred One 1.0.2 · Xray " + AppLog.xrayVersion); }
+  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.3 · Android 9+", new Runnable() {
+   public void run() { toast("Hundred One 1.0.3 · Xray " + AppLog.xrayVersion); }
   });
  }
 
@@ -1301,10 +1301,9 @@ public class Home extends Activity {
   String[] rNames = new String[]{"Как в подписке", "Весь трафик через VPN"};
   String[] pNames = new String[]{"Google", "Cloudflare", "Apple"};
   final String hwid = getStableHwid();
-  store.edit().putString("id", hwid).apply();
   File geoip = new File(getFilesDir(), "geoip.dat");
   File geosite = new File(getFilesDir(), "geosite.dat");
-  final String report = "Hundred One 1.0.2 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
+  final String report = "Hundred One 1.0.3 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
     + "\nЯдро: " + engineName() + "\nРежим: " + modeLabel + "\nHWID: " + hwid
     + "\nЛокаций: " + profiles.length() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + "\ngeoip.dat: " + (geoip.length() / 1024) + " KB\ngeosite.dat: " + (geosite.length() / 1024) + " KB"
@@ -1441,7 +1440,7 @@ public class Home extends Activity {
    }).show();
  }
 
- String engineName() { return new String[]{"Xray", "sing-box", "Xray Solo"}[store.getInt("engine", 0)]; }
+ String engineName() { return new String[]{"Xray", "sing-box", "Xray Solo"}[Math.max(0, Math.min(2, store.getInt("engine", 0)))]; }
 
  void engine() {
   new Sheet(this, "Ядро подключения", BG, TEXT, DIM, ACCENT, LIGHT)
@@ -1550,7 +1549,6 @@ public class Home extends Activity {
   busy = true;
   refresh();
   final String id = getStableHwid();
-  store.edit().putString("id", id).apply();
 
   pool.execute(new Runnable() {
    public void run() {
@@ -1568,7 +1566,6 @@ public class Home extends Activity {
      } else if (src.startsWith("https://")) {
       JSONObject subObj = k >= 0 ? lib.items.get(k) : null;
       boolean sendH = subObj == null ? Profiles.isHundUrl(src) : subObj.optBoolean("send_hwid", Profiles.isHundUrl(src));
-      String customUa = subObj == null ? "" : subObj.optString("user_agent", "");
       int toSec = subObj == null ? 10 : subObj.optInt("timeout_sec", 10);
       feed = Profiles.loadWithPrefs(src, id, sendH, toSec);
       storedUrl = src.matches("https://api[.]hund[.]work/sub/[a-zA-Z0-9_-]{8,64}(/json)?")
@@ -1667,6 +1664,7 @@ public class Home extends Activity {
   final Map<String, String> labels = new HashMap<String, String>();
   final Map<String, android.graphics.drawable.Drawable> icons = new HashMap<String, android.graphics.drawable.Drawable>();
   final List<String> allKeys = new ArrayList<String>();
+  final boolean[] loaded = new boolean[]{false};
 
   final Sheet sh = new Sheet(this, "Напрямую, без VPN (" + selected.size() + ")", BG, TEXT, DIM, ACCENT, LIGHT);
   final EditText search = sh.inputField("", "Поиск по названию или пакету…", InputType.TYPE_CLASS_TEXT);
@@ -1675,9 +1673,9 @@ public class Home extends Activity {
   sh.view(listBox, 10);
 
   final String[] q = new String[]{""};
-  final Runnable[] renderRef = new Runnable[1];
-  renderRef[0] = new Runnable() {
+  final Runnable renderList = new Runnable() {
    public void run() {
+    if (!loaded[0]) return;
     listBox.removeAllViews();
     List<String> shown = new ArrayList<String>();
     for (String pkg : allKeys) {
@@ -1728,29 +1726,41 @@ public class Home extends Activity {
     }
    }
   };
+
   final ProgressBar appLoad = new ProgressBar(Home.this);
   listBox.addView(appLoad, new LinearLayout.LayoutParams(-2, -2));
   pool.execute(new Runnable() {
    public void run() {
+    final Map<String, String> tmpLabels = new HashMap<String, String>();
+    final Map<String, android.graphics.drawable.Drawable> tmpIcons = new HashMap<String, android.graphics.drawable.Drawable>();
     for (android.content.pm.ResolveInfo a : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
      String pkg = a.activityInfo.packageName;
      if (!pkg.equals(getPackageName())) {
-      labels.put(pkg, a.loadLabel(pm).toString());
-      icons.put(pkg, a.loadIcon(pm));
+      tmpLabels.put(pkg, a.loadLabel(pm).toString());
+      tmpIcons.put(pkg, a.loadIcon(pm));
      }
     }
-    for (String pkg : selected) if (!labels.containsKey(pkg)) labels.put(pkg, pkg);
-    allKeys.addAll(labels.keySet());
+    for (String pkg : selected) if (!tmpLabels.containsKey(pkg)) tmpLabels.put(pkg, pkg);
+    final List<String> tmpKeys = new ArrayList<String>(tmpLabels.keySet());
     runOnUiThread(new Runnable() {
-     public void run() { if (!isDestroyed()) renderRef[0].run(); }
+     public void run() {
+      if (isDestroyed()) return;
+      labels.putAll(tmpLabels);
+      icons.putAll(tmpIcons);
+      allKeys.clear();
+      allKeys.addAll(tmpKeys);
+      loaded[0] = true;
+      renderList.run();
+     }
     });
    }
   });
+
   search.addTextChangedListener(new TextWatcher() {
    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
    public void onTextChanged(CharSequence s, int start, int before, int count) {
     q[0] = s.toString().trim().toLowerCase(Locale.ROOT);
-    renderRef[0].run();
+    renderList.run();
    }
    public void afterTextChanged(Editable s) {}
   });
@@ -2146,6 +2156,16 @@ public class Home extends Activity {
  }
 
  void openLogs() {
+  if (lastCrashText.isEmpty()) {
+   File sc = new File(getFilesDir(), "crash_saved.txt");
+   if (sc.exists() && sc.length() > 0) {
+    try {
+     byte[] cb = new byte[(int) Math.min(8192, sc.length())];
+     try (java.io.FileInputStream fis = new java.io.FileInputStream(sc)) { fis.read(cb); }
+     lastCrashText = new String(cb, "UTF-8");
+    } catch (Exception ignored) {}
+   }
+  }
   final String text = AppLog.dump() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + (Tunnel.lastError.isEmpty() ? "" : "\nПоследняя ошибка: " + Tunnel.lastError)
     + (lastCrashText.isEmpty() ? "" : "\nПоследний краш:\n" + lastCrashText);
@@ -2171,7 +2191,7 @@ public class Home extends Activity {
    }
   });
   sh.button("Очистить логи", false, new Runnable() {
-   public void run() { AppLog.clear(); toast("Очищено"); }
+   public void run() { AppLog.clear(); lastCrashText = ""; new File(getFilesDir(), "crash_saved.txt").delete(); toast("Очищено"); }
   });
   sh.show();
  }
@@ -2233,6 +2253,7 @@ public class Home extends Activity {
       public void run() {
        if (isDestroyed() || isFinishing()) return;
        if (tab == 0) page(0);
+       if (!manual) return;
        new Sheet(Home.this, tr("Обновление " + info.version + " готово", "Update " + info.version + " ready"), BG, TEXT, DIM, ACCENT, LIGHT)
         .message(info.notes.isEmpty() ? tr("Файл уже скачан и проверен по SHA-256.", "APK downloaded and verified.") : info.notes)
         .button(tr("Установить сейчас", "Install now"), true, new Runnable() {
@@ -2258,11 +2279,12 @@ public class Home extends Activity {
  void loadCustomFont(final Uri uri) {
   pool.execute(new Runnable() {
    public void run() {
+    File tmp = new File(getFilesDir(), "custom_font.ttf.tmp");
+    File target = new File(getFilesDir(), "custom_font.ttf");
     try {
-     File target = new File(getFilesDir(), "custom_font.ttf");
      long total = 0;
      try (java.io.InputStream in = getContentResolver().openInputStream(uri);
-          java.io.FileOutputStream out = new java.io.FileOutputStream(target)) {
+          java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
       byte[] buf = new byte[16384];
       int n;
       while ((n = in.read(buf)) != -1) {
@@ -2272,12 +2294,14 @@ public class Home extends Activity {
       }
      }
      byte[] hdr = new byte[4];
-     try (java.io.FileInputStream fis = new java.io.FileInputStream(target)) { fis.read(hdr); }
-     boolean okMagic = (hdr[0]==0 && hdr[1]==1 && hdr[2]==0 && hdr[3]==0)
+     int readN;
+     try (java.io.FileInputStream fis = new java.io.FileInputStream(tmp)) { readN = fis.read(hdr); }
+     boolean okMagic = readN == 4 && ((hdr[0]==0 && hdr[1]==1 && hdr[2]==0 && hdr[3]==0)
        || (hdr[0]=='O' && hdr[1]=='T' && hdr[2]=='T' && hdr[3]=='O')
        || (hdr[0]=='t' && hdr[1]=='r' && hdr[2]=='u' && hdr[3]=='e')
-       || (hdr[0]=='t' && hdr[1]=='t' && hdr[2]=='c' && hdr[3]=='f');
+       || (hdr[0]=='t' && hdr[1]=='t' && hdr[2]=='c' && hdr[3]=='f'));
      if (!okMagic) throw new java.io.IOException("Неверный формат шрифта");
+     if (!tmp.renameTo(target)) { target.delete(); if (!tmp.renameTo(target)) throw new java.io.IOException(); }
      final Typeface tf = Typeface.createFromFile(target);
      runOnUiThread(new Runnable() {
       public void run() {
@@ -2290,6 +2314,7 @@ public class Home extends Activity {
       }
      });
     } catch (Exception e) {
+     if (tmp.exists()) tmp.delete();
      runOnUiThread(new Runnable() {
       public void run() { toast("Не удалось загрузить шрифт (нужен .ttf или .otf)"); }
      });
@@ -2361,9 +2386,6 @@ public class Home extends Activity {
   String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
   String path = u.getPath() == null ? "" : u.getPath();
   if (path.startsWith("/")) path = path.substring(1);
-  if (u.getEncodedQuery() != null && !u.getEncodedQuery().isEmpty()) {
-   path = path + "?" + u.getEncodedQuery();
-  }
   boolean autoCtl = store.getBoolean("allow_deeplink_ctl", false);
 
   if ("connect".equals(host) || "disconnect".equals(host) || "toggle".equals(host)) {
@@ -2388,7 +2410,11 @@ public class Home extends Activity {
     .button(tr("Отмена", "Cancel"), false, null).show();
   } else if ("add".equals(host)) {
    String raw = u.getQueryParameter("url");
-   if (raw == null || raw.isEmpty()) raw = path;
+   if (raw == null || raw.isEmpty()) {
+    raw = path;
+    if (u.getEncodedQuery() != null && !u.getEncodedQuery().isEmpty()) raw += "?" + u.getEncodedQuery();
+    if (u.getEncodedFragment() != null && !u.getEncodedFragment().isEmpty()) raw += "#" + u.getEncodedFragment();
+   }
    if (raw.startsWith("https://") || raw.startsWith("vless://") || raw.startsWith("hy2://")
        || raw.startsWith("hysteria2://") || raw.startsWith("trojan://") || raw.startsWith("vmess://")
        || raw.startsWith("ss://") || raw.startsWith("socks://")) {
