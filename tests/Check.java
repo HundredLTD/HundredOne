@@ -1,0 +1,73 @@
+package work.hund.one;
+import org.json.*;
+public class Check {
+ public static void main(String[] args)throws Exception{
+  String link="https://api.hund.work/sub/abcdef01234";
+  assert Profiles.url(link).equals(link+"/json");
+  try{Profiles.url(link+"?redirect=x");throw new AssertionError();}catch(IllegalArgumentException expected){}
+  JSONObject out=new JSONObject("{protocol:vless,streamSettings:{security:reality,realitySettings:{}}}");
+  JSONArray list=new JSONArray().put(new JSONObject().put("remarks","США | hosting").put("outbounds",new JSONArray().put(out)));
+  list.put(new JSONObject().put("outbounds",new JSONArray().put(out).put(out)));
+  JSONArray clean=Profiles.parse(list);
+  assert clean.length()==2;
+  Feed meta=new Feed(clean,"base64:SHVuZHJlZCBWUE4=","base64:0KLQtdGB0YI=","upload=20; download=80; total=1000; expire=1900000000","1");
+  assert meta.info.getString("message").equals("Тест");
+  assert meta.info.getString("title").equals("Hundred VPN");
+  assert meta.info.getLong("download")==80 && meta.info.getInt("hours")==1;
+  Feed broken=new Feed(clean,null,"base64:????","upload=-10; total=bad",null);
+  assert broken.info.optString("message").isEmpty()&&!broken.info.has("upload")&&!broken.info.has("hours");
+  assert Feed.protocol(clean.getJSONObject(0)).contains("REALITY");
+  assert clean.getJSONObject(0).getString("name").equals("США | hosting");
+  JSONObject group=new JSONObject("{remarks:'Автовыбор',inbounds:[{protocol:socks,tag:proxy}],outbounds:[{protocol:vless,tag:west},{protocol:vless,tag:east}],routing:{balancers:[{tag:auto,selector:[west,east]}],rules:[{inboundTag:[proxy],balancerTag:auto}]},observatory:{subjectSelector:[west,east]}}");
+  JSONObject lte=new JSONObject(group.toString()).put("remarks","Автовыбор LTE");
+  JSONObject temp=new JSONObject().put("remarks","Временная").put("outbounds",new JSONArray().put(out));
+  JSONArray feed=Profiles.decode(new JSONArray().put(group).put(lte).put(temp).toString());
+  assert feed.length()==3;
+  assert Profiles.group(feed.getJSONObject(0));
+  assert feed.getJSONObject(1).getString("name").equals("Автовыбор LTE");
+  assert feed.getJSONObject(2).getString("name").equals("Временная");
+  JSONObject cfg=Profiles.config(feed.getJSONObject(0),1400);
+  assert cfg.getJSONArray("outbounds").length()==2;
+  assert cfg.getJSONObject("routing").getJSONArray("balancers").length()==1;
+  assert cfg.getJSONObject("routing").getJSONArray("rules").getJSONObject(0).getJSONArray("inboundTag").getString(0).equals("hundred-tun");
+  assert cfg.has("observatory");
+  assert cfg.getJSONArray("inbounds").getJSONObject(0).getString("protocol").equals("tun");
+  Library refreshed=new Library("[]",0);
+  refreshed.put(link,feed,true);
+  refreshed.current().put("index",2);
+  refreshed.put(link,Profiles.decode(group.toString()),false);
+  assert refreshed.rows().length()==1 && refreshed.current().getInt("index")==0;
+  try{Profiles.decode("[]");throw new AssertionError();}catch(java.io.IOException expected){}
+  Library lib=new Library("[]",0);
+  JSONArray data=new JSONArray("[{name:DE},{name:FI},{name:LTE},{name:'Только ТГ'}]");
+  assert Library.best(data,new long[]{80,54,10,5})==1;
+  assert Library.best(data,new long[]{-1,-1,10,5})==-1;
+  lib.put(link,data,true);
+  lib.current().put("index",1);
+  data.getJSONObject(1).put("star",true);
+  lib.put(link,new JSONArray("[{name:FI},{name:DE}]"),true);
+  assert lib.items.size()==1;
+  assert lib.current().getInt("index")==0;
+  assert lib.rows().getJSONObject(0).getBoolean("star");
+  lib.put("second",clean,true);
+  lib=new Library(new JSONArray(lib.items).toString(),lib.active);
+  assert lib.active==1 && lib.items.size()==2;
+  lib.remove(0);
+  assert lib.current().getString("url").equals("second");
+  lib.remove(0);
+  assert lib.current()==null;
+  Meter m=new Meter(500);
+  m.add("one,downlink,4096;one,uplink,512;other,uplink,bad;",2500);
+  assert m.down==2048&&m.up==256;
+  m.add("",3500);
+  assert m.down==0&&m.rx==4096&&m.tx==512;
+  assert Meter.bytes(m.rx).equals("4.0 КБ");
+  com.google.zxing.common.BitMatrix qr=new com.google.zxing.qrcode.QRCodeWriter().encode(link,com.google.zxing.BarcodeFormat.QR_CODE,320,320);
+  int[] pixels=new int[320*320];
+  for(int y=0;y<320;y++)for(int x=0;x<320;x++)pixels[y*320+x]=qr.get(x,y)?0xff000000:0xffffffff;
+  assert Scan.read(320,320,pixels).equals(link);
+  for(int i=0;i<pixels.length;i++)pixels[i]^=0xffffff;
+  assert Scan.read(320,320,pixels).equals(link);
+  System.out.println("OK");
+ }
+}

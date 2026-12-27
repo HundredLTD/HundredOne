@@ -1,0 +1,292 @@
+package work.hund.one;
+import android.app.*;
+import android.content.*;
+import android.net.VpnService;
+import android.os.ParcelFileDescriptor;
+import java.io.File;
+import java.util.Collections;
+import java.util.Locale;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import libv2ray.*;
+import org.json.*;
+
+public class Tunnel extends VpnService implements CoreCallbackHandler {
+ static final int SOCKS_PORT = 10808;
+ static final int HTTP_PORT = 10809;
+
+ static final AtomicInteger SESSION_GEN = new AtomicInteger(0);
+ static volatile String detail = "";
+ static volatile String lastError = "";
+ static volatile long since;
+ static volatile int state;
+ static volatile String selected = "";
+ static volatile boolean proxyMode;
+ static volatile Meter meter = new Meter(0);
+ static volatile long lastNotif = 0;
+ static volatile CountDownLatch stopLatch = new CountDownLatch(0);
+
+ Box box;
+ volatile boolean closing;
+ final ScheduledExecutorService queue = Executors.newSingleThreadScheduledExecutor();
+ ScheduledFuture<?> statsTask;
+ CoreController core;
+ ParcelFileDescriptor tun;
+
+ private void updateNotification(String text) {
+  NotificationManager nm = getSystemService(NotificationManager.class);
+  Notification n = new Notification.Builder(this, "vpn")
+   .setSmallIcon(R.drawable.ic_stat)
+   .setContentTitle("Hundred One" + (selected.isEmpty() ? "" : " · " + selected))
+   .setContentText(text)
+   .setOngoing(true)
+   .setOnlyAlertOnce(true)
+   .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Home.class), PendingIntent.FLAG_IMMUTABLE))
+   .addAction(new Notification.Action.Builder(null, "Отключить",
+     PendingIntent.getService(this, 1, new Intent(this, Tunnel.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)).build())
+   .build();
+  nm.notify(1, n);
+ }
+
+ private void verify(final int gen) {
+  String[] urls = new String[]{"https://cp.cloudflare.com/generate_204", "https://www.gstatic.com/generate_204"};
+  for (String url : urls) {
+   if (closing || state != 2 || SESSION_GEN.get() != gen) return;
+   try {
+    if (proxyMode && core == null) {
+     detail = "Прокси · 127.0.0.1:" + SOCKS_PORT;
+     return;
+    }
+    long delay = core.measureDelay(url);
+    if (delay >= 0 && SESSION_GEN.get() == gen) {
+     AppLog.i("Verify", selected + " HTTPS=" + delay + "ms");
+     detail = (proxyMode ? "Прокси · " : "HTTPS · ") + delay + " мс";
+     updateNotification(detail);
+     return;
+    }
+   } catch (Exception ignored) {}
+  }
+  if (SESSION_GEN.get() == gen && state == 2) {
+   detail = proxyMode ? ("Прокси · 127.0.0.1:" + SOCKS_PORT) : "HTTPS не отвечает · смени сервер";
+  }
+ }
+
+ public int onStartCommand(Intent i, int flags, int id) {
+  if (i == null || "stop".equals(i.getAction())) {
+   AppLog.i("Tunnel", "Остановка VPN...");
+   forceShutdown();
+   stopSelf();
+   return START_NOT_STICKY;
+  }
+
+  final boolean isSwitch = "switch".equals(i.getAction());
+  final int targetIndex = i.getIntExtra("index", -1);
+  final String targetName = i.getStringExtra("name") == null ? "" : i.getStringExtra("name");
+
+  if (!isSwitch && state > 0) return START_NOT_STICKY;
+
+  final int gen = SESSION_GEN.incrementAndGet();
+  closing = false;
+  selected = targetName;
+  detail = isSwitch ? "Переключение…" : "Запуск ядра…";
+  state = 1;
+
+  NotificationManager nm = getSystemService(NotificationManager.class);
+  nm.createNotificationChannel(new NotificationChannel("vpn", "VPN", NotificationManager.IMPORTANCE_LOW));
+  startForeground(1, new Notification.Builder(this, "vpn")
+   .setSmallIcon(R.drawable.ic_stat)
+   .setContentTitle("Hundred One")
+   .setContentText(detail)
+   .setOngoing(true)
+   .setOnlyAlertOnce(true)
+   .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Home.class), PendingIntent.FLAG_IMMUTABLE))
+   .addAction(new Notification.Action.Builder(null, "Отключить",
+     PendingIntent.getService(this, 1, new Intent(this, Tunnel.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)).build())
+   .build());
+
+  queue.execute(new Runnable() {
+   public void run() {
+    try {
+     CountDownLatch prev = stopLatch;
+     if (prev != null && prev.getCount() > 0 && !isSwitch) {
+      try { prev.await(2500, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+     }
+     if (closing || SESSION_GEN.get() != gen) return;
+
+     stopCoreOnly();
+
+     Profiles.ensureAssets(getApplicationContext());
+     go.Seq.setContext(getApplicationContext());
+     Libv2ray.initCoreEnv(getFilesDir().getPath(), "");
+     try { AppLog.xrayVersion = Libv2ray.checkVersionX(); } catch (Throwable ignored) {}
+
+     SharedPreferences prefs = getSharedPreferences("private", 0);
+     int mtu = prefs.getInt("mtu", 1400);
+     int engine = prefs.getInt("engine", 0);
+     boolean wantProxy = prefs.getBoolean("proxy_only", false);
+     proxyMode = wantProxy;
+
+     detail = "Чтение профиля…";
+     Library lib = new Library(prefs.getString("library", "[]"), prefs.getInt("active", 0));
+     JSONObject row = lib.rows().getJSONObject(targetIndex);
+
+     JSONObject cfg = null;
+     if (engine == 1) {
+      detail = "Запуск sing-box…";
+      box = new Box();
+      File sb = new File(getApplicationInfo().nativeLibraryDir, "libsingbox.so");
+      if (wantProxy) box.startProxyOnly(sb, row, SOCKS_PORT, HTTP_PORT);
+      else cfg = box.start(sb, row, mtu);
+     } else {
+      JSONObject source = engine == 2 ? Profiles.single(row) : row;
+      cfg = wantProxy ? Profiles.configProxyOnly(source, SOCKS_PORT, HTTP_PORT) : Profiles.config(source, mtu);
+      Profiles.applyAdvanced(cfg, prefs, wantProxy);
+     }
+
+     // Всегда пересоздаём tun ДО закрытия старого — бесшовная подмена без утечек и без EBADF!
+     if (!wantProxy) {
+      detail = isSwitch ? "Переключение…" : "Создание VPN…";
+      Builder builder = new Builder()
+       .setSession("Hundred One")
+       .setMtu(mtu)
+       .addAddress("10.77.0.2", 30)
+       .addRoute("0.0.0.0", 0)
+       .addDnsServer(prefs.getString("dns", "1.1.1.1"))
+       .addDisallowedApplication(getPackageName());
+      for (String name : prefs.getStringSet("bypass", Collections.<String>emptySet())) {
+       if (!name.equals(getPackageName())) {
+        try { builder.addDisallowedApplication(name); }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+       }
+      }
+      ParcelFileDescriptor oldTun = tun;
+      ParcelFileDescriptor nextTun = builder.establish();
+      if (nextTun == null) throw new IllegalStateException("Android не выдал VPN-интерфейс");
+      tun = nextTun;
+      if (oldTun != null) {
+       try { oldTun.close(); } catch (Exception ignored) {}
+      }
+     } else if (tun != null) {
+      try { tun.close(); } catch (Exception ignored) {}
+      tun = null;
+     }
+
+     if (closing || SESSION_GEN.get() != gen) return;
+
+     if (cfg != null) {
+      core = Libv2ray.newCoreController(Tunnel.this);
+      String cfgStr = cfg.toString();
+      AppLog.lastConfigMasked = AppLog.maskSecrets(cfgStr);
+      AppLog.i("Tunnel", "Старт: " + selected + " | engine=" + engine + " | proxy=" + wantProxy);
+      core.startLoop(cfgStr, wantProxy ? 0 : tun.getFd());
+      if (!core.getIsRunning()) throw new IllegalStateException("Xray не стартовал");
+     }
+
+     since = android.os.SystemClock.elapsedRealtime();
+     meter = new Meter(since);
+     lastError = "";
+     detail = wantProxy ? ("Прокси · 127.0.0.1:" + SOCKS_PORT) : "Проверяю HTTPS…";
+     state = 2;
+     updateNotification(detail);
+
+     if (!wantProxy) {
+      new Thread(new Runnable() {
+       public void run() { verify(gen); }
+      }, "vpn-check-" + gen).start();
+     }
+
+     if (statsTask != null) statsTask.cancel(false);
+     statsTask = queue.scheduleWithFixedDelay(new Runnable() {
+      public void run() {
+       if (closing || SESSION_GEN.get() != gen) return;
+       boolean alive = (core == null || core.getIsRunning()) && (box == null || box.alive());
+       if (!alive) {
+        detail = "Ядро остановилось";
+        lastError = box != null ? box.lastOutput : "core stopped";
+        state = -1;
+        stopSelf();
+        return;
+       }
+       if (state == 2 && core != null) {
+        try {
+         long nowMs = android.os.SystemClock.elapsedRealtime();
+         meter.add(core.queryAllOutboundTrafficStats(), nowMs);
+         if (nowMs - lastNotif >= 2000) {
+          lastNotif = nowMs;
+          String base = detail.isEmpty() ? "Подключено" : detail;
+          updateNotification(base + " · ↓ " + Meter.bytes(meter.down) + "/с  ↑ " + Meter.bytes(meter.up) + "/с");
+         }
+        } catch (Exception ignored) {}
+       }
+      }
+     }, 1, 1, TimeUnit.SECONDS);
+    } catch (Exception | LinkageError e) {
+     if (closing || SESSION_GEN.get() != gen) return;
+     lastError = e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
+     AppLog.e("Tunnel", lastError);
+     String reason = lastError.toLowerCase(Locale.ROOT);
+     if (e instanceof UnsupportedOperationException) detail = "Для этого профиля выбери Xray";
+     else if (reason.contains("geosite") || reason.contains("geoip")) detail = "Ошибка файлов GeoIP / GeoSite";
+     else if (reason.contains("config error")) detail = "Xray отклонил конфиг";
+     else if (e instanceof LinkageError) detail = "Ошибка библиотеки ядра";
+     else detail = "Не удалось запустить · проверь лог";
+     state = -1;
+     stopSelf();
+    }
+   }
+  });
+  return START_NOT_STICKY;
+ }
+
+ private void forceShutdown() {
+  closing = true;
+  SESSION_GEN.incrementAndGet();
+  if (statsTask != null) { statsTask.cancel(true); statsTask = null; }
+  final ParcelFileDescriptor t = tun;
+  tun = null;
+  if (t != null) {
+   try { t.close(); } catch (Exception ignored) {}
+  }
+  stopForeground(true);
+  NotificationManager nm = getSystemService(NotificationManager.class);
+  if (nm != null) nm.cancel(1);
+  final CoreController c = core;
+  core = null;
+  final Box b = box;
+  box = null;
+  state = 0;
+  detail = "";
+  if (b != null) {
+   try { b.stop(); } catch (Exception ignored) {}
+  }
+  if (c != null) {
+   new Thread(new Runnable() {
+    public void run() {
+     try { c.stopLoop(); } catch (Exception ignored) {}
+    }
+   }, "vpn-stop").start();
+  }
+ }
+
+ private void stopCoreOnly() {
+  if (statsTask != null) { statsTask.cancel(false); statsTask = null; }
+  if (core != null) {
+   try { core.stopLoop(); } catch (Exception ignored) {}
+   core = null;
+  }
+  if (box != null) {
+   try { box.stop(); } catch (Exception ignored) {}
+   box = null;
+  }
+ }
+
+ public void onDestroy() {
+  forceShutdown();
+  queue.shutdownNow();
+  super.onDestroy();
+ }
+
+ public long startup() { return 0; }
+ public long shutdown() { return 0; }
+ public long onEmitStatus(long code, String text) { return 0; }
+}
