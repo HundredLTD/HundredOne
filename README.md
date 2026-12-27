@@ -4,16 +4,13 @@
 
 **Быстрый, лёгкий и максимально кастомизируемый Android-клиент для Xray-core и sing-box.**
 
-[![Release](https://img.shields.io/github/v/release/HundredLTD/HundredOne?style=for-the-badge&color=00E676&label=Release)](https://github.com/HundredLTD/HundredOne/releases/latest)
-[![Android](https://img.shields.io/badge/Android-9.0%2B%20(ARM64)-0A231B?style=for-the-badge&logo=android&logoColor=00FF88)](https://github.com/HundredLTD/HundredOne/releases/latest)
-[![Xray](https://img.shields.io/badge/Xray--core-v26.12.22-0A231B?style=for-the-badge)](https://github.com/XTLS/Xray-core)
-[![sing-box](https://img.shields.io/badge/sing--box-v1.14.11-0A231B?style=for-the-badge)](https://github.com/SagerNet/sing-box)
+**`Релиз v1.0.1`** · **`Android 9.0+ (ARM64)`** · **`Xray-core v26.12.22`** · **`sing-box v1.14.11`**
 
 <br>
 
-### ⬇️ [Скачать последнюю версию APK (GitHub Releases)](https://github.com/HundredLTD/HundredOne/releases/latest)
+### ⬇️ [Скачать последнюю версию APK (прямая ссылка)](https://github.com/HundredLTD/HundredOne/releases/latest/download/HundredOne.apk)
 
-<sub>Прямая ссылка на v1.0.0: <a href="https://github.com/HundredLTD/HundredOne/releases/download/v1.0.0/HundredOne-1.0.0.apk">HundredOne-1.0.0.apk</a> · Вес ~40 МБ · Без рекламы и трекеров</sub>
+<sub>Страница всех релизов: <a href="https://github.com/HundredLTD/HundredOne/releases/latest">GitHub Releases (v1.0.1)</a> · Вес ~40 МБ · Без рекламы и трекеров</sub>
 
 <br>
 
