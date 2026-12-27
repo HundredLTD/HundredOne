@@ -12,7 +12,7 @@ class Profiles {
  static volatile String deviceOs = "Android";
  static volatile String verOs = "";
  static volatile String deviceModel = "";
- static final String APP_VER = "1.0.1";
+ static final String APP_VER = "1.0.2";
 
  static void applyDeviceHeaders(HttpsURLConnection c, String id) {
   c.setRequestProperty("x-hwid", id);
@@ -24,10 +24,16 @@ class Profiles {
 
  static void ensureAssets(Context ctx) {
   File dir = ctx.getFilesDir();
-  File stamp = new File(dir, "geo_v2.ok");
+  File stamp = new File(dir, "geo_stamp.txt");
   File geoip = new File(dir, "geoip.dat");
   File geosite = new File(dir, "geosite.dat");
-  if (stamp.exists() && geoip.length() > 100000 && geosite.length() > 100000) return;
+  String wantStamp = APP_VER + ":" + geoip.length() + ":" + geosite.length();
+  if (stamp.exists() && geoip.length() > 100000 && geosite.length() > 100000) {
+   try (BufferedReader br = new BufferedReader(new FileReader(stamp))) {
+    String cur = br.readLine();
+    if (cur != null && cur.startsWith(APP_VER + ":")) return;
+   } catch (Exception ignored) {}
+  }
 
   String[] files = new String[]{"geoip.dat", "geosite.dat"};
   boolean ok = true;
@@ -47,13 +53,13 @@ class Profiles {
      target.delete();
      if (!tmp.renameTo(target)) ok = false;
     }
-   } catch (Exception e) {
-    ok = false;
-   }
+   } catch (Exception e) { ok = false; }
   }
   if (ok) {
-   try (FileOutputStream fos = new FileOutputStream(stamp)) { fos.write('1'); }
-   catch (Exception ignored) {}
+   wantStamp = APP_VER + ":" + geoip.length() + ":" + geosite.length();
+   try (FileOutputStream fos = new FileOutputStream(stamp)) {
+    fos.write(wantStamp.getBytes("UTF-8"));
+   } catch (Exception ignored) {}
   }
  }
 
@@ -79,15 +85,11 @@ class Profiles {
  }
 
  static String url(String link) {
-  if (!isHundUrl(link)) {
-   throw new IllegalArgumentException();
-  }
+  if (!isHundUrl(link)) throw new IllegalArgumentException();
   return link.endsWith("/json") ? link : link + "/json";
  }
 
- static String redeem(String code) throws Exception {
-  return redeem(code, "");
- }
+ static String redeem(String code) throws Exception { return redeem(code, ""); }
 
  static String redeem(String code, String hwid) throws Exception {
   if (!code.matches("[A-Z2-9]{10}")) throw new IllegalArgumentException();
@@ -107,53 +109,66 @@ class Profiles {
    try (OutputStream out = c.getOutputStream()) {
     out.write(payload.toString().getBytes("UTF-8"));
    }
-   if (c.getResponseCode() != 200) throw new IOException();
-   try (BufferedReader reader = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
-    return new JSONObject(reader.readLine()).getString("url");
+   if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+   ByteArrayOutputStream bos = new ByteArrayOutputStream();
+   try (InputStream in = c.getInputStream()) {
+    byte[] buf = new byte[4096];
+    int n;
+    while ((n = in.read(buf)) != -1) {
+     if (bos.size() + n > 65536) throw new IOException();
+     bos.write(buf, 0, n);
+    }
    }
+   return new JSONObject(bos.toString("UTF-8")).getString("url");
   } finally {
    c.disconnect();
   }
  }
 
  static Feed load(String link, String id) throws Exception {
-  return loadWithPrefs(link, id, true, "", 10);
+  return loadWithPrefs(link, id, true, 10);
  }
 
- static Feed loadAny(String link, String id) throws Exception {
-  return loadWithPrefs(link, id, true, "", 10);
- }
-
- static Feed loadWithPrefs(String link, String id, boolean sendHwid, String customUa, int timeoutSec) throws Exception {
+ static Feed loadWithPrefs(String link, String id, boolean sendHwid, int timeoutSec) throws Exception {
   boolean isHund = isHundUrl(link);
   if (isHund && !sendHwid) throw new IOException("Неподдерживаемое приложение");
-  String target = isHund ? url(link) : link;
-  if (!target.startsWith("https://")) throw new IllegalArgumentException();
-  HttpsURLConnection c = (HttpsURLConnection) new URL(target).openConnection();
-  c.setInstanceFollowRedirects(!isHund);
+  String currentUrl = isHund ? url(link) : link;
+  if (!currentUrl.startsWith("https://")) throw new IllegalArgumentException();
+  String origHost = new URL(currentUrl).getHost();
   int toMs = Math.max(3, Math.min(30, timeoutSec)) * 1000;
-  c.setConnectTimeout(toMs);
-  c.setReadTimeout(toMs);
-  String ua = isHund
-    ? "HundredOne-App/1.0.1 (Android; Happ-compatible)"
-    : "v2rayNG/1.9.10 (HundredOne-App/1.0.1)";
-  c.setRequestProperty("User-Agent", ua);
-  if (sendHwid) applyDeviceHeaders(c, id);
-  if (isHund) c.setRequestProperty("Accept", "application/json");
-  try (InputStream in = c.getInputStream()) {
-   int code = c.getResponseCode();
-   if (code == 403 || code == 426) throw new IOException("Неподдерживаемое приложение");
-   if (code != 200) throw new IOException("HTTP " + code);
-   if (!"https".equalsIgnoreCase(c.getURL().getProtocol())) throw new IOException("Нужен HTTPS");
-   return readFeed(in, c);
-  } catch (IOException ex) {
-   int code = 0;
-   try { code = c.getResponseCode(); } catch (Exception ignored) {}
-   if (code == 403 || code == 426) throw new IOException("Неподдерживаемое приложение");
-   throw ex;
-  } finally {
-   c.disconnect();
+
+  for (int hop = 0; hop < 5; hop++) {
+   URL u = new URL(currentUrl);
+   if (!"https".equalsIgnoreCase(u.getProtocol())) throw new IOException("Нужен HTTPS");
+   boolean sameHost = u.getHost().equalsIgnoreCase(origHost);
+   HttpsURLConnection c = (HttpsURLConnection) u.openConnection();
+   c.setInstanceFollowRedirects(false);
+   c.setConnectTimeout(toMs);
+   c.setReadTimeout(toMs);
+   String ua = isHund
+     ? "HundredOne-App/" + APP_VER + " (Android; Happ-compatible)"
+     : "v2rayNG/1.9.10 (HundredOne-App/" + APP_VER + ")";
+   c.setRequestProperty("User-Agent", ua);
+   if (sendHwid && sameHost) applyDeviceHeaders(c, id);
+   if (isHund) c.setRequestProperty("Accept", "application/json");
+   try {
+    int code = c.getResponseCode();
+    if (code >= 300 && code < 400 && !isHund) {
+     String loc = c.getHeaderField("Location");
+     if (loc == null || loc.isEmpty()) throw new IOException("Empty redirect");
+     currentUrl = new URL(u, loc).toString();
+     continue;
+    }
+    if (code == 403 || code == 426) throw new IOException("Неподдерживаемое приложение");
+    if (code != 200) throw new IOException("HTTP " + code);
+    try (InputStream in = c.getInputStream()) {
+     return readFeed(in, c);
+    }
+   } finally {
+    c.disconnect();
+   }
   }
+  throw new IOException("Слишком много редиректов");
  }
 
  private static Feed readFeed(InputStream in, HttpsURLConnection c) throws Exception {
@@ -184,15 +199,12 @@ class Profiles {
 
  static JSONArray decodeFlexible(String text) throws Exception {
   String clean = text.replace("\ufeff", "").trim();
-  if (clean.startsWith("[") || clean.startsWith("{")) {
-   return decode(clean);
-  }
+  if (clean.startsWith("[") || clean.startsWith("{")) return decode(clean);
   if (!clean.contains("://")) {
    String b64 = clean.replaceAll("\\s+", "").replace('-', '+').replace('_', '/');
    while (b64.length() % 4 != 0) b64 += "=";
-   try {
-    clean = new String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
-   } catch (IllegalArgumentException ignored) {}
+   try { clean = new String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8); }
+   catch (IllegalArgumentException ignored) {}
   }
   JSONArray rows = parseShareLinks(clean);
   if (rows.length() == 0) throw new IOException("No valid servers");
@@ -201,8 +213,7 @@ class Profiles {
 
  static JSONArray parseShareLinks(String text) throws Exception {
   JSONArray out = new JSONArray();
-  String[] lines = text.split("\\r?\\n");
-  for (String raw : lines) {
+  for (String raw : text.split("\\r?\\n")) {
    String line = raw.trim();
    if (line.isEmpty() || !line.contains("://")) continue;
    try {
@@ -227,6 +238,12 @@ class Profiles {
    if (eq > 0) map.put(part.substring(0, eq), urlDec(part.substring(eq + 1)));
   }
   return map;
+ }
+
+ private static boolean isInsecureFlag(Map<String, String> q) {
+  String a = q.get("allowInsecure");
+  String b = q.get("insecure");
+  return "1".equals(a) || "true".equalsIgnoreCase(a) || "1".equals(b) || "true".equalsIgnoreCase(b);
  }
 
  private static JSONObject parseSingleLink(String line, int idx) throws Exception {
@@ -257,6 +274,18 @@ class Profiles {
   String remark = hash >= 0 ? urlDec(line.substring(hash + 1)) : (scheme.toUpperCase(Locale.ROOT) + " " + idx);
   String noFrag = hash >= 0 ? line.substring(0, hash) : line;
   URI uri = new URI(noFrag);
+
+  if ("ss".equals(scheme) && uri.getHost() == null) {
+   String raw = noFrag.substring(5).trim();
+   int at = raw.indexOf('@');
+   if (at < 0) {
+    String b = raw.replace('-', '+').replace('_', '/');
+    while (b.length() % 4 != 0) b += "=";
+    String dec = new String(Base64.getDecoder().decode(b), StandardCharsets.UTF_8);
+    uri = new URI("ss://" + dec);
+   }
+  }
+
   String host = uri.getHost();
   int port = uri.getPort();
   if (host == null || port <= 0) return null;
@@ -266,9 +295,14 @@ class Profiles {
    String auth = uri.getUserInfo() == null ? "" : urlDec(uri.getUserInfo());
    String sni = q.containsKey("sni") ? q.get("sni") : host;
    JSONObject tls = new JSONObject().put("serverName", sni);
-   if ("1".equals(q.get("insecure"))) tls.put("allowInsecure", true);
+   if (isInsecureFlag(q)) tls.put("allowInsecure", true);
+   if (q.containsKey("pinSHA256")) tls.put("pinnedPeerCertificateChainSha256", new JSONArray().put(q.get("pinSHA256")));
    JSONObject stream = new JSONObject().put("network", "hysteria2").put("security", "tls").put("tlsSettings", tls);
    JSONObject settings = new JSONObject().put("address", host).put("port", port).put("auth", auth);
+   if (q.containsKey("obfs") && !q.get("obfs").isEmpty()) {
+    JSONObject hy = new JSONObject().put("obfs", new JSONObject().put("type", q.get("obfs")).put("password", q.containsKey("obfs-password") ? q.get("obfs-password") : ""));
+    stream.put("hysteriaSettings", hy);
+   }
    return wrapSingleRow(remark, new JSONObject().put("tag", "proxy").put("protocol", "hysteria2")
     .put("settings", settings).put("streamSettings", stream));
   }
@@ -283,7 +317,7 @@ class Profiles {
    if ("tls".equals(sec)) {
     JSONObject tls = new JSONObject().put("serverName", sni).put("fingerprint", fp);
     if (q.containsKey("alpn") && !q.get("alpn").isEmpty()) tls.put("alpn", new JSONArray(Arrays.asList(q.get("alpn").split(","))));
-    if ("1".equals(q.get("allowInsecure"))) tls.put("allowInsecure", true);
+    if (isInsecureFlag(q)) tls.put("allowInsecure", true);
     stream.put("tlsSettings", tls);
    } else if ("reality".equals(sec)) {
     JSONObject rl = new JSONObject().put("serverName", sni).put("fingerprint", fp)
@@ -520,9 +554,9 @@ class Profiles {
    .put("inbounds", inbounds);
  }
 
- static void applyAdvanced(JSONObject cfg, SharedPreferences prefs, boolean proxyOnly) {
+ static void applyAdvanced(JSONObject cfg, SharedPreferences prefs, boolean proxyOnly, boolean lanAuth) {
   try {
-   if (proxyOnly && prefs.getBoolean("lan_access", false)) {
+   if (proxyOnly && lanAuth) {
     JSONArray ins = cfg.optJSONArray("inbounds");
     for (int i = 0; ins != null && i < ins.length(); i++) {
      JSONObject ib = ins.optJSONObject(i);
@@ -534,12 +568,16 @@ class Profiles {
    boolean useMux = prefs.getBoolean("enable_mux", false);
    boolean useFrag = prefs.getBoolean("enable_fragment", false);
 
+   String proxyTag = null;
    JSONArray outs = cfg.optJSONArray("outbounds");
    if (outs != null) {
     for (int i = 0; i < outs.length(); i++) {
      JSONObject o = outs.optJSONObject(i);
      if (o == null) continue;
      String proto = o.optString("protocol");
+     if (proxyTag == null && !proto.matches("dns|freedom|blackhole|loopback")) {
+      proxyTag = o.optString("tag", "one-" + i);
+     }
      if ("freedom".equals(proto) && !domStrat.isEmpty()) {
       JSONObject st = o.optJSONObject("settings");
       if (st == null) st = new JSONObject();
@@ -564,7 +602,10 @@ class Profiles {
     }
    }
    int rMode = prefs.getInt("routing_mode", 0);
-   if (rMode == 1) cfg.remove("routing");
+   if (rMode == 1 && proxyTag != null) {
+    JSONObject allRule = new JSONObject().put("type", "field").put("network", "tcp,udp").put("outboundTag", proxyTag);
+    cfg.put("routing", new JSONObject().put("domainStrategy", "AsIs").put("rules", new JSONArray().put(allRule)));
+   }
   } catch (Exception e) {
    AppLog.e("Config", "applyAdvanced: " + e.getMessage());
   }

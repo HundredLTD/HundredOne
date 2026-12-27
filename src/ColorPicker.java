@@ -265,12 +265,21 @@ final class ColorPicker {
   final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
   final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
   SvView(Context ctx, float[] hsv) { super(ctx); this.hsv = hsv; ring.setStyle(Paint.Style.STROKE); ring.setStrokeWidth(5f); ring.setColor(Color.WHITE); }
+  Shader valShader, satShader;
+  float lastHue = -1;
+  protected void onSizeChanged(int w, int h, int ow, int oh) {
+   valShader = new LinearGradient(0, 0, 0, h, 0x00000000, Color.BLACK, Shader.TileMode.CLAMP);
+   satShader = null;
+  }
   protected void onDraw(Canvas c) {
    float w = getWidth(), h = getHeight();
-   int pure = Color.HSVToColor(new float[]{hsv[0], 1f, 1f});
-   p.setShader(new LinearGradient(0, 0, w, 0, Color.WHITE, pure, Shader.TileMode.CLAMP));
+   if (satShader == null || lastHue != hsv[0]) {
+    lastHue = hsv[0];
+    satShader = new LinearGradient(0, 0, w, 0, Color.WHITE, Color.HSVToColor(new float[]{hsv[0], 1f, 1f}), Shader.TileMode.CLAMP);
+   }
+   p.setShader(satShader);
    c.drawRoundRect(0, 0, w, h, 24, 24, p);
-   p.setShader(new LinearGradient(0, 0, 0, h, 0x00000000, Color.BLACK, Shader.TileMode.CLAMP));
+   p.setShader(valShader);
    c.drawRoundRect(0, 0, w, h, 24, 24, p);
    p.setShader(null);
    c.drawCircle(hsv[1] * w, (1f - hsv[2]) * h, 14, ring);
@@ -293,10 +302,14 @@ final class ColorPicker {
   final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
   final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
   HueView(Context ctx, float[] hsv) { super(ctx); this.hsv = hsv; ring.setStyle(Paint.Style.STROKE); ring.setStrokeWidth(5f); ring.setColor(Color.WHITE); }
+  Shader hueShader;
+  protected void onSizeChanged(int w, int h, int ow, int oh) {
+   int[] cols = new int[]{0xffff0000, 0xffffff00, 0xff00ff00, 0xff00ffff, 0xff0000ff, 0xffff00ff, 0xffff0000};
+   hueShader = new LinearGradient(0, 0, w, 0, cols, null, Shader.TileMode.CLAMP);
+  }
   protected void onDraw(Canvas c) {
    float w = getWidth(), h = getHeight();
-   int[] cols = new int[]{0xffff0000, 0xffffff00, 0xff00ff00, 0xff00ffff, 0xff0000ff, 0xffff00ff, 0xffff0000};
-   p.setShader(new LinearGradient(0, 0, w, 0, cols, null, Shader.TileMode.CLAMP));
+   p.setShader(hueShader);
    c.drawRoundRect(0, 0, w, h, h / 2f, h / 2f, p);
    p.setShader(null);
    float x = (hsv[0] / 360f) * w;

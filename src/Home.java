@@ -40,6 +40,9 @@ public class Home extends Activity {
  final Handler timer = new Handler(Looper.getMainLooper());
  final ExecutorService pool = Executors.newFixedThreadPool(4);
  final Map<Integer, TextView> pingBadges = new HashMap<Integer, TextView>();
+ volatile ExecutorService activePingPool;
+ Updater.Info readyUpdateInfo;
+ String lastCrashText = "";
  Runnable searchTask;
 
  Glass root;
@@ -66,6 +69,14 @@ public class Home extends Activity {
  }
  String tr(String ru, String en) { return isEn ? en : ru; }
 
+ String genSecurePass(int len) {
+  final String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  java.security.SecureRandom rnd = new java.security.SecureRandom();
+  StringBuilder sb = new StringBuilder(len);
+  for (int i = 0; i < len; i++) sb.append(chars.charAt(rnd.nextInt(chars.length())));
+  return sb.toString();
+ }
+
  String getStableHwid() {
   String aid = "";
   try {
@@ -89,7 +100,7 @@ public class Home extends Activity {
     hex.append(hx);
    }
    String out = hex.substring(0, 8) + "-" + hex.substring(8, 12) + "-" + hex.substring(12, 16) + "-" + hex.substring(16, 20) + "-" + hex.substring(20, 32);
-   store.edit().putString("id", out).apply();
+   if (!out.equals(store.getString("id", ""))) store.edit().putString("id", out).apply();
    return out;
   } catch (Exception e) {
    return aid;
@@ -118,7 +129,7 @@ public class Home extends Activity {
  }
 
  void applyTheme() {
-  int theme = store.getInt("theme", 1);
+  int theme = Math.max(0, Math.min(3, store.getInt("theme", 1)));
   LIGHT = theme == 3;
   BG = new int[]{0xff071318, 0xff000000, 0xff110e1f, 0xfff3f6fc}[theme];
   CARD = new int[]{0xff102229, 0xff111615, 0xff1e1833, 0xffffffff}[theme];
@@ -159,7 +170,7 @@ public class Home extends Activity {
   else vis &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
   getWindow().getDecorView().setSystemUiVisibility(vis);
 
-  int bgIdx = store.getInt("background", 1);
+  int bgIdx = Math.max(0, Math.min(7, store.getInt("background", 1)));
   if (bgIdx == 7) {
    if (cachedPhoto == null || cachedPhoto.isRecycled()) {
     File pf = new File(getFilesDir(), "back.jpg");
@@ -248,16 +259,17 @@ public class Home extends Activity {
    root.postDelayed(new Runnable() {
     public void run() {
      if (isDestroyed()) return;
-     if (curSub.optBoolean("update_on_open", false)) fetch(null, lib.active);
+     if (curSub.optBoolean("update_on_open", false) && !curSub.optString("url", "").startsWith("manual://")) fetch(null, lib.active);
      if (curSub.optBoolean("ping_on_open", false) && profiles.length() > 0 && !busy) probe(false);
      if (curSub.optBoolean("connect_on_open", false) && Tunnel.state <= 0 && profiles.length() > 0) authorize();
     }
    }, 900);
   }
   if (b == null && store.getBoolean("auto_update", true)) {
+   root.postDelayed(new Runnable() { public void run() { if (!isDestroyed()) checkUpdate(false); } }, 1200);
   }
 
-  if (b == null && lib.current() != null && Tunnel.state <= 0 && interval(lib.current()) > 0 &&
+  if (b == null && lib.current() != null && !lib.current().optString("url", "").startsWith("manual://") && Tunnel.state <= 0 && interval(lib.current()) > 0 &&
       (!lib.current().has("meta") || System.currentTimeMillis() - lib.current().optLong("updated") >= interval(lib.current()) * 3600000L)) {
    root.post(new Runnable() {
     public void run() { if (!isDestroyed()) fetch(null, lib.active); }
@@ -477,6 +489,20 @@ public class Home extends Activity {
   busyBanner.setVisibility(busy ? View.VISIBLE : View.GONE);
   body.addView(busyBanner, new LinearLayout.LayoutParams(-1, -2));
 
+  final String readyVer = readyUpdateInfo != null ? readyUpdateInfo.version : Updater.readyCachedVersion(this);
+  if (readyVer != null) {
+   TextView upPill = makeText(tr("Обновление " + readyVer + " готово · Установить", "Update " + readyVer + " ready · Install"), 13, LIGHT ? Color.WHITE : 0xff05140e, true);
+   upPill.setGravity(Gravity.CENTER);
+   upPill.setPadding(dp(14), dp(10), dp(14), dp(10));
+   upPill.setBackground(Glass.pill(ACCENT, dp(16), 0, 0));
+   LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(-1, -2);
+   ulp.topMargin = dp(6);
+   upPill.setOnClickListener(new View.OnClickListener() {
+    public void onClick(View v) { Updater.launchInstaller(Home.this); }
+   });
+   body.addView(upPill, ulp);
+  }
+
   // Чистая большая кнопка по центру (размер настраивается)
   int[] btnSizes = new int[]{156, 182, 210};
   int btnSize = btnSizes[Math.max(0, Math.min(2, store.getInt("btn_size", 1)))];
@@ -605,7 +631,7 @@ public class Home extends Activity {
     pb.setGravity(Gravity.CENTER);
     pb.setPadding(dp(10), dp(7), dp(10), dp(7));
     pb.setBackground(Glass.pill(Glass.alpha(ACCENT, 26), dp(11), Glass.alpha(ACCENT, 90), 1));
-    pb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(pUrl))); } });
+    pb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(pUrl))); } catch (Exception ex) { toast(tr("Нет браузера", "No browser")); } } });
     lRow2.addView(pb, new LinearLayout.LayoutParams(0, -2, 1f));
    }
    if (!pUrl.isEmpty() && !sUrl.isEmpty()) lRow2.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
@@ -614,7 +640,7 @@ public class Home extends Activity {
     sb.setGravity(Gravity.CENTER);
     sb.setPadding(dp(10), dp(7), dp(10), dp(7));
     sb.setBackground(Glass.pill(Glass.alpha(LIGHT ? 0x000000 : 0xffffff, 22), dp(11), LIGHT ? 0x1a000000 : 0x26ffffff, 1));
-    sb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(sUrl))); } });
+    sb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(sUrl))); } catch (Exception ex) { toast(tr("Нет браузера", "No browser")); } } });
     lRow2.addView(sb, new LinearLayout.LayoutParams(0, -2, 1f));
    }
    info.addView(lRow2);
@@ -872,13 +898,21 @@ public class Home extends Activity {
      }
     }
     int sortMode = lib.current() == null ? (sort ? 1 : 0) : lib.current().optInt("sort_mode", 0);
-    if (sortMode == 2) {
+    if (sort && times != null) {
+     Collections.sort(ids, new Comparator<Integer>() {
+      public int compare(Integer a, Integer b) {
+       long ta = a < times.length && times[a] >= 0 ? times[a] : Long.MAX_VALUE;
+       long tb = b < times.length && times[b] >= 0 ? times[b] : Long.MAX_VALUE;
+       return Long.compare(ta, tb);
+      }
+     });
+    } else if (sortMode == 2) {
      Collections.sort(ids, new Comparator<Integer>() {
       public int compare(Integer a, Integer b) {
        return profiles.optJSONObject(a).optString("name").compareToIgnoreCase(profiles.optJSONObject(b).optString("name"));
       }
      });
-    } else if ((sortMode == 1 || sort) && times != null) {
+    } else if (sortMode == 1 && times != null) {
      Collections.sort(ids, new Comparator<Integer>() {
       public int compare(Integer a, Integer b) {
        long ta = a < times.length && times[a] >= 0 ? times[a] : Long.MAX_VALUE;
@@ -1127,8 +1161,8 @@ public class Home extends Activity {
   settingRow(Symbol.LINK, tr("URL-схемы", "URL Schemes"), "hundredone://", new Runnable() {
    public void run() { openSchemes(); }
   });
-  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.1 · Android 9+", new Runnable() {
-   public void run() { toast("Hundred One 1.0.1 · Xray " + AppLog.xrayVersion); }
+  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.2 · Android 9+", new Runnable() {
+   public void run() { toast("Hundred One 1.0.2 · Xray " + AppLog.xrayVersion); }
   });
  }
 
@@ -1270,7 +1304,7 @@ public class Home extends Activity {
   store.edit().putString("id", hwid).apply();
   File geoip = new File(getFilesDir(), "geoip.dat");
   File geosite = new File(getFilesDir(), "geosite.dat");
-  final String report = "Hundred One 1.0.1 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
+  final String report = "Hundred One 1.0.2 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
     + "\nЯдро: " + engineName() + "\nРежим: " + modeLabel + "\nHWID: " + hwid
     + "\nЛокаций: " + profiles.length() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + "\ngeoip.dat: " + (geoip.length() / 1024) + " KB\ngeosite.dat: " + (geosite.length() / 1024) + " KB"
@@ -1297,8 +1331,9 @@ public class Home extends Activity {
     public void run() {
      boolean next = !store.getBoolean("lan_access", false);
      String lp = store.getString("lan_pass", "");
-     if (next && lp.isEmpty()) lp = UUID.randomUUID().toString().substring(0, 8);
+     if (next && lp.isEmpty()) lp = genSecurePass(14);
      store.edit().putBoolean("lan_access", next).putString("lan_pass", lp).apply();
+     if (Tunnel.state > 0) toast("Переподключись, чтобы применить");
      if (next) {
       getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("lan", "one:" + lp));
       toast("LAN включён! Логин/пароль скопированы: one:" + lp);
@@ -1344,12 +1379,20 @@ public class Home extends Activity {
     public void run() {
      store.edit().putBoolean("flag_secure", !store.getBoolean("flag_secure", false)).apply();
      applyTheme();
+     openAdvanced();
     }
    })
    .item(Symbol.INFO, "Скопировать диагностику", Profiles.protocolSummary(profiles), false, false, new Runnable() {
     public void run() {
      getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("diag", report));
      toast("Диагностика скопирована!");
+    }
+   })
+   .item(Symbol.LINK, "Управление через URL-схемы: " + (store.getBoolean("allow_deeplink_ctl", false) ? "Без подтверждения" : "С подтверждением"),
+     "Запуск и остановка по ссылкам hundredone://", store.getBoolean("allow_deeplink_ctl", false), false, new Runnable() {
+    public void run() {
+     store.edit().putBoolean("allow_deeplink_ctl", !store.getBoolean("allow_deeplink_ctl", false)).apply();
+     openAdvanced();
     }
    }).show();
  }
@@ -1527,13 +1570,13 @@ public class Home extends Activity {
       boolean sendH = subObj == null ? Profiles.isHundUrl(src) : subObj.optBoolean("send_hwid", Profiles.isHundUrl(src));
       String customUa = subObj == null ? "" : subObj.optString("user_agent", "");
       int toSec = subObj == null ? 10 : subObj.optInt("timeout_sec", 10);
-      feed = Profiles.loadWithPrefs(src, id, sendH, customUa, toSec);
+      feed = Profiles.loadWithPrefs(src, id, sendH, toSec);
       storedUrl = src.matches("https://api[.]hund[.]work/sub/[a-zA-Z0-9_-]{8,64}(/json)?")
         ? Profiles.url(src).replaceFirst("/json$", "") : src;
      } else {
       String redeemed = Profiles.redeem(src.toUpperCase(Locale.ROOT).replaceAll("[\\s-]", ""), id);
       storedUrl = Profiles.url(redeemed).replaceFirst("/json$", "");
-      feed = Profiles.loadWithPrefs(storedUrl, id, true, "", 10);
+      feed = Profiles.loadWithPrefs(storedUrl, id, true, 10);
      }
      runOnUiThread(new Runnable() {
       public void run() {
@@ -1586,9 +1629,12 @@ public class Home extends Activity {
       }
      });
      if (photo) {
-      try (java.io.FileOutputStream f = openFileOutput("back.jpg", MODE_PRIVATE)) {
+      File tmpImg = new File(getFilesDir(), "back.jpg.tmp");
+      File dstImg = new File(getFilesDir(), "back.jpg");
+      try (java.io.FileOutputStream f = new java.io.FileOutputStream(tmpImg)) {
        if (!b.compress(Bitmap.CompressFormat.JPEG, 86, f)) throw new java.io.IOException();
       }
+      if (!tmpImg.renameTo(dstImg)) { dstImg.delete(); tmpImg.renameTo(dstImg); }
       b.recycle();
       runOnUiThread(new Runnable() {
        public void run() {
@@ -1620,15 +1666,7 @@ public class Home extends Activity {
   final Set<String> selected = new HashSet<String>(store.getStringSet("bypass", Collections.<String>emptySet()));
   final Map<String, String> labels = new HashMap<String, String>();
   final Map<String, android.graphics.drawable.Drawable> icons = new HashMap<String, android.graphics.drawable.Drawable>();
-  for (android.content.pm.ResolveInfo a : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
-   String pkg = a.activityInfo.packageName;
-   if (!pkg.equals(getPackageName())) {
-    labels.put(pkg, a.loadLabel(pm).toString());
-    icons.put(pkg, a.loadIcon(pm));
-   }
-  }
-  for (String pkg : selected) if (!labels.containsKey(pkg)) labels.put(pkg, pkg);
-  final List<String> allKeys = new ArrayList<String>(labels.keySet());
+  final List<String> allKeys = new ArrayList<String>();
 
   final Sheet sh = new Sheet(this, "Напрямую, без VPN (" + selected.size() + ")", BG, TEXT, DIM, ACCENT, LIGHT);
   final EditText search = sh.inputField("", "Поиск по названию или пакету…", InputType.TYPE_CLASS_TEXT);
@@ -1690,7 +1728,24 @@ public class Home extends Activity {
     }
    }
   };
-  renderRef[0].run();
+  final ProgressBar appLoad = new ProgressBar(Home.this);
+  listBox.addView(appLoad, new LinearLayout.LayoutParams(-2, -2));
+  pool.execute(new Runnable() {
+   public void run() {
+    for (android.content.pm.ResolveInfo a : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+     String pkg = a.activityInfo.packageName;
+     if (!pkg.equals(getPackageName())) {
+      labels.put(pkg, a.loadLabel(pm).toString());
+      icons.put(pkg, a.loadIcon(pm));
+     }
+    }
+    for (String pkg : selected) if (!labels.containsKey(pkg)) labels.put(pkg, pkg);
+    allKeys.addAll(labels.keySet());
+    runOnUiThread(new Runnable() {
+     public void run() { if (!isDestroyed()) renderRef[0].run(); }
+    });
+   }
+  });
   search.addTextChangedListener(new TextWatcher() {
    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
    public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -1781,8 +1836,9 @@ public class Home extends Activity {
   final long[] values = new long[data.length()];
   Arrays.fill(values, -1);
   final String url = probeUrl();
-  final int parallel = Math.min(12, Math.max(4, data.length()));
+  final int parallel = Math.min(6, Math.max(2, data.length()));
   final ExecutorService pingPool = Executors.newFixedThreadPool(parallel);
+  activePingPool = pingPool;
 
   new Thread(new Runnable() {
    public void run() {
@@ -1793,27 +1849,33 @@ public class Home extends Activity {
      List<Future<?>> tasks = new ArrayList<Future<?>>();
      for (int j = 0; j < data.length(); j++) {
       final int k = j;
-      final JSONObject p = data.getJSONObject(j);
+      final JSONObject p = data.optJSONObject(j);
+      if (p == null) { completed.incrementAndGet(); continue; }
       if (connectAfter && !Library.eligible(p.optString("name"))) continue;
       if (Profiles.group(p)) {
        values[k] = -2;
        completed.incrementAndGet();
-       runOnUiThread(new Runnable() { public void run() { if (!isDestroyed()) paintPingBadge(k, -2); } });
+       runOnUiThread(new Runnable() { public void run() { if (!isDestroyed() && profiles == data) paintPingBadge(k, -2); } });
        continue;
       }
-      final String cfg = Profiles.config(p, store.getInt("mtu", 1400)).toString();
+      final String cfg;
+      try {
+       cfg = Profiles.config(p, store.getInt("mtu", 1400)).toString();
+      } catch (Exception bad) {
+       completed.incrementAndGet();
+       continue;
+      }
       tasks.add(pingPool.submit(new Runnable() {
        public void run() {
         long res = -1;
-        try {
-         res = Libv2ray.measureOutboundDelay(cfg, url);
-        } catch (Exception | LinkageError ignored) {}
+        try { res = Libv2ray.measureOutboundDelay(cfg, url); }
+        catch (Exception | LinkageError ignored) {}
         final long outVal = res;
         values[k] = outVal;
         completed.incrementAndGet();
         runOnUiThread(new Runnable() {
          public void run() {
-          if (isDestroyed()) return;
+          if (isDestroyed() || profiles != data) return;
           if (times != null && k < times.length) times[k] = outVal;
           paintPingBadge(k, outVal);
          }
@@ -1827,17 +1889,20 @@ public class Home extends Activity {
     } catch (Exception | LinkageError ignored) {
     } finally {
      pingPool.shutdownNow();
+     if (activePingPool == pingPool) activePingPool = null;
     }
     runOnUiThread(new Runnable() {
      public void run() {
       if (isDestroyed()) return;
       busy = false;
+      if (profiles != data) { refresh(); return; }
       times = values;
       int best = Library.best(data, values);
       if (connectAfter && best >= 0) {
        toast("Лучший: " + data.optJSONObject(best).optString("name") + " (" + values[best] + " мс)");
+       boolean autoPick = store.getBoolean("autoconnect_pick", false);
        onSelectServer(best);
-       if (Tunnel.state <= 0) authorize();
+       if (Tunnel.state <= 0 && !autoPick) authorize();
       } else {
        if (connectAfter) toast("Серверы не ответили на HTTPS-пинг");
        int sm = lib.current() == null ? 0 : lib.current().optInt("sort_mode", 0);
@@ -1854,7 +1919,7 @@ public class Home extends Activity {
   if (store.getBoolean("haptic", true) && powerBox != null) powerBox.performHapticFeedback(1);
   if (Tunnel.state > 0) {
    try { startService(new Intent(this, Tunnel.class).setAction("stop")); } catch (RuntimeException ex) { stopService(new Intent(this, Tunnel.class)); }
-   Tunnel.state = 0;
+   Tunnel.detail = "Отключение…";
    refresh();
    return;
   }
@@ -2009,7 +2074,7 @@ public class Home extends Activity {
    powerLabel.setVisibility(store.getBoolean("btn_icon_only", false) ? View.GONE : View.VISIBLE);
   }
   int curStyle = store.getInt("btn_style", 0);
-  int lensKey = ACCENT ^ (ACCENT2 * 31) ^ (curStyle * 997) ^ buttonRadius;
+  int lensKey = ACCENT ^ (ACCENT2 * 31) ^ (curStyle * 997) ^ buttonRadius ^ (LIGHT ? 1 : 0);
   if (lastPowerState != s || lastPowerAccent != lensKey) {
    lastPowerState = s;
    lastPowerAccent = lensKey;
@@ -2028,7 +2093,7 @@ public class Home extends Activity {
  }
 
  final Runnable tick = new Runnable() {
-  public void run() { refresh(); timer.postDelayed(this, 1000); }
+  public void run() { if (Tunnel.state != 0 || busy || lastPowerState != Tunnel.state) refresh(); timer.postDelayed(this, 1000); }
  };
 
 
@@ -2082,7 +2147,8 @@ public class Home extends Activity {
 
  void openLogs() {
   final String text = AppLog.dump() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
-    + (Tunnel.lastError.isEmpty() ? "" : "\nПоследняя ошибка: " + Tunnel.lastError);
+    + (Tunnel.lastError.isEmpty() ? "" : "\nПоследняя ошибка: " + Tunnel.lastError)
+    + (lastCrashText.isEmpty() ? "" : "\nПоследний краш:\n" + lastCrashText);
   Sheet sh = new Sheet(this, "Логи и диагностика", BG, TEXT, DIM, ACCENT, LIGHT);
   TextView tv = new TextView(this);
   tv.setText(text);
@@ -2111,65 +2177,76 @@ public class Home extends Activity {
  }
 
  void openUpdates() {
-  new Sheet(this, "Обновления", BG, TEXT, DIM, ACCENT, LIGHT)
-   .message("Текущая версия: " + Updater.currentVersion(this) + "\nРепозиторий: HundredLTD/HundredOne")
-   .item(Symbol.REFRESH, "Проверить сейчас", null, false, false, new Runnable() {
-    public void run() { checkUpdate(true); }
-   })
-   .item(Symbol.CHECK, "Автопроверка при запуске: " + (store.getBoolean("auto_update", true) ? "Вкл" : "Выкл"), null, store.getBoolean("auto_update", true), false, new Runnable() {
-    public void run() { store.edit().putBoolean("auto_update", !store.getBoolean("auto_update", true)).apply(); }
-   }).show();
+  final String readyVer = Updater.readyCachedVersion(this);
+  Sheet sh = new Sheet(this, tr("Обновления", "Updates"), BG, TEXT, DIM, ACCENT, LIGHT);
+  sh.message(tr("Текущая версия: ", "Current version: ") + Updater.currentVersion(this) + "\nРепозиторий: HundredLTD/HundredOne"
+    + (readyVer != null ? "\nГотово к установке: " + readyVer : ""));
+  if (readyVer != null) {
+   sh.item(Symbol.BOLT, tr("Установить скачанную " + readyVer, "Install downloaded " + readyVer), null, true, false, new Runnable() {
+    public void run() { Updater.launchInstaller(Home.this); }
+   });
+  }
+  sh.item(Symbol.REFRESH, tr("Проверить сейчас", "Check now"), null, false, false, new Runnable() {
+   public void run() { checkUpdate(true); }
+  });
+  sh.item(Symbol.CHECK, tr("Автопроверка при запуске: ", "Auto check on start: ") + (store.getBoolean("auto_update", true) ? tr("Вкл", "On") : tr("Выкл", "Off")),
+    null, store.getBoolean("auto_update", true), false, new Runnable() {
+   public void run() {
+    store.edit().putBoolean("auto_update", !store.getBoolean("auto_update", true)).apply();
+    openUpdates();
+   }
+  });
+  sh.show();
  }
 
  void checkUpdate(final boolean manual) {
-  final String src = Updater.DEFAULT_SOURCE;
   pool.execute(new Runnable() {
    public void run() {
     try {
-     final Updater.Info info = Updater.fetchLatest(src);
+     final Updater.Info info = Updater.fetchLatest(Updater.DEFAULT_SOURCE);
      final String cur = Updater.currentVersion(Home.this);
      final boolean newer = Updater.compareVersions(info.version, cur) > 0;
      AppLog.i("Update", "Локально=" + cur + " на сервере=" + info.version);
+     if (!newer) {
+      Updater.clearCachedApk(Home.this);
+      if (manual) {
+       runOnUiThread(new Runnable() {
+        public void run() { if (!isDestroyed()) toast(tr("У тебя последняя версия (", "Latest version installed (") + cur + ")"); }
+       });
+      }
+      return;
+     }
+
+     // Если не скачана эта версия — качаем тихо в фоне без лишних диалогов!
+     String cachedVer = Updater.readyCachedVersion(Home.this);
+     if (cachedVer == null || Updater.compareVersions(info.version, cachedVer) > 0) {
+      if (manual) {
+       runOnUiThread(new Runnable() {
+        public void run() { if (!isDestroyed()) toast(tr("Найдена " + info.version + ", скачиваю в фоне…", "Found " + info.version + ", downloading…")); }
+       });
+      }
+      Updater.downloadSilently(Home.this, info);
+     }
+
+     readyUpdateInfo = info;
      runOnUiThread(new Runnable() {
       public void run() {
-       if (isDestroyed()) return;
-       if (newer) {
-        Sheet sh = new Sheet(Home.this, "Доступна версия " + info.version, BG, TEXT, DIM, ACCENT, LIGHT);
-        sh.message(info.notes.isEmpty() ? "Вышло новое обновление Hundred One." : info.notes);
-        final ProgressBar pb = new ProgressBar(Home.this, null, android.R.attr.progressBarStyleHorizontal);
-        pb.setMax(100);
-        pb.setVisibility(View.GONE);
-        final TextView pl = makeText("", 12, DIM, false);
-        pl.setVisibility(View.GONE);
-        sh.view(pb, 4);
-        sh.view(pl, 8);
-        sh.button("Скачать и установить", true, new Runnable() {
-         public void run() {
-          Sheet dl = new Sheet(Home.this, "Загрузка " + info.version, BG, TEXT, DIM, ACCENT, LIGHT);
-          final ProgressBar bar = new ProgressBar(Home.this, null, android.R.attr.progressBarStyleHorizontal);
-          bar.setMax(100);
-          bar.setIndeterminate(true);
-          final TextView lbl = makeText("Подключение к серверу…", 13, DIM, false);
-          dl.view(lbl, 8);
-          dl.view(bar, 12);
-          dl.show();
-          Updater.downloadAndInstall(Home.this, info, pool, bar, lbl, new Runnable() {
-           public void run() { try { dl.dialog.dismiss(); } catch (Exception ignored) {} }
-          });
-         }
-        });
-        sh.button("Позже", false, null);
-        sh.show();
-       } else if (manual) {
-        toast("У тебя последняя версия (" + cur + ")");
-       }
+       if (isDestroyed() || isFinishing()) return;
+       if (tab == 0) page(0);
+       new Sheet(Home.this, tr("Обновление " + info.version + " готово", "Update " + info.version + " ready"), BG, TEXT, DIM, ACCENT, LIGHT)
+        .message(info.notes.isEmpty() ? tr("Файл уже скачан и проверен по SHA-256.", "APK downloaded and verified.") : info.notes)
+        .button(tr("Установить сейчас", "Install now"), true, new Runnable() {
+         public void run() { Updater.launchInstaller(Home.this); }
+        })
+        .button(tr("Позже", "Later"), false, null)
+        .show();
       }
      });
     } catch (final Exception e) {
-     AppLog.e("Update", "Проверка не удалась: " + e.getMessage());
+     AppLog.e("Update", "Проверка: " + e.getMessage());
      if (manual) {
       runOnUiThread(new Runnable() {
-       public void run() { toast("Не удалось проверить: " + e.getMessage() + " (приватный репо?)"); }
+       public void run() { if (!isDestroyed()) toast(tr("Ошибка обновления: ", "Update error: ") + e.getMessage()); }
       });
      }
     }
@@ -2194,6 +2271,13 @@ public class Home extends Activity {
        out.write(buf, 0, n);
       }
      }
+     byte[] hdr = new byte[4];
+     try (java.io.FileInputStream fis = new java.io.FileInputStream(target)) { fis.read(hdr); }
+     boolean okMagic = (hdr[0]==0 && hdr[1]==1 && hdr[2]==0 && hdr[3]==0)
+       || (hdr[0]=='O' && hdr[1]=='T' && hdr[2]=='T' && hdr[3]=='O')
+       || (hdr[0]=='t' && hdr[1]=='r' && hdr[2]=='u' && hdr[3]=='e')
+       || (hdr[0]=='t' && hdr[1]=='t' && hdr[2]=='c' && hdr[3]=='f');
+     if (!okMagic) throw new java.io.IOException("Неверный формат шрифта");
      final Typeface tf = Typeface.createFromFile(target);
      runOnUiThread(new Runnable() {
       public void run() {
@@ -2277,12 +2361,25 @@ public class Home extends Activity {
   String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
   String path = u.getPath() == null ? "" : u.getPath();
   if (path.startsWith("/")) path = path.substring(1);
-  if ("connect".equals(host)) {
-   if (Tunnel.state <= 0 && profiles.length() > 0) authorize();
-  } else if ("disconnect".equals(host)) {
-   if (Tunnel.state > 0) toggle();
-  } else if ("toggle".equals(host)) {
-   toggle();
+  if (u.getEncodedQuery() != null && !u.getEncodedQuery().isEmpty()) {
+   path = path + "?" + u.getEncodedQuery();
+  }
+  boolean autoCtl = store.getBoolean("allow_deeplink_ctl", false);
+
+  if ("connect".equals(host) || "disconnect".equals(host) || "toggle".equals(host)) {
+   final String act = host;
+   Runnable runAct = new Runnable() {
+    public void run() {
+     if ("connect".equals(act)) { if (Tunnel.state <= 0 && profiles.length() > 0) authorize(); }
+     else if ("disconnect".equals(act)) { if (Tunnel.state > 0) toggle(); }
+     else toggle();
+    }
+   };
+   if (autoCtl) { runAct.run(); return; }
+   String msg = "connect".equals(act) ? tr("Запустить VPN?", "Start VPN?") : ("disconnect".equals(act) ? tr("Отключить VPN?", "Disconnect VPN?") : tr("Переключить VPN?", "Toggle VPN?"));
+   new Sheet(this, msg, BG, TEXT, DIM, ACCENT, LIGHT)
+    .button(tr("Подтвердить", "Confirm"), true, runAct)
+    .button(tr("Отмена", "Cancel"), false, null).show();
   } else if ("code".equals(host) && !path.isEmpty()) {
    final String cVal = path;
    new Sheet(this, tr("Активировать код?", "Activate code?"), BG, TEXT, DIM, ACCENT, LIGHT)
@@ -2318,6 +2415,7 @@ public class Home extends Activity {
   if (pulseAnim != null) { pulseAnim.cancel(); pulseAnim = null; }
   if (gradAnim != null) { gradAnim.cancel(); gradAnim = null; }
   if (cachedPhoto != null) { cachedPhoto.recycle(); cachedPhoto = null; }
+  if (activePingPool != null) activePingPool.shutdownNow();
   pool.shutdownNow();
   super.onDestroy();
  }

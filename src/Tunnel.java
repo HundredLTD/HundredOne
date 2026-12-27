@@ -36,7 +36,10 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
  private static String validDns(String raw) {
   if (raw == null) return "1.1.1.1";
   String s = raw.trim();
-  if (s.matches("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$") || s.matches("^[0-9a-fA-F:]+$")) return s;
+  if (s.matches("^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$")) return s;
+  if (s.contains(":") && s.matches("^[0-9a-fA-F:]+$")) {
+   try { java.net.InetAddress.getByName(s); return s; } catch (Exception ignored) {}
+  }
   return "1.1.1.1";
  }
 
@@ -85,7 +88,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
  public int onStartCommand(Intent i, int flags, int id) {
   if (i != null && "stop".equals(i.getAction())) {
    AppLog.i("Tunnel", "Остановка VPN...");
-   forceShutdown();
+   forceShutdown(false);
    stopSelf();
    return START_NOT_STICKY;
   }
@@ -148,9 +151,9 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
      SharedPreferences prefs = getSharedPreferences("private", 0);
      int mtu = prefs.getInt("mtu", 1400);
      int engine = prefs.getInt("engine", 0);
-     boolean wantProxy = prefs.getBoolean("proxy_only", false);
-     boolean lanAccess = prefs.getBoolean("lan_access", false);
+     boolean wantProxy = !alwaysOn && prefs.getBoolean("proxy_only", false);
      String lanPass = prefs.getString("lan_pass", "");
+     boolean lanAccess = prefs.getBoolean("lan_access", false) && !lanPass.isEmpty();
      proxyMode = wantProxy;
 
      detail = "Чтение профиля…";
@@ -167,8 +170,8 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
      } else {
       JSONObject source = engine == 2 ? Profiles.single(row) : row;
       cfg = wantProxy ? Profiles.configProxyOnly(source, SOCKS_PORT, HTTP_PORT) : Profiles.config(source, mtu);
-      Profiles.applyAdvanced(cfg, prefs, wantProxy);
-      if (wantProxy && lanAccess && !lanPass.isEmpty()) {
+      Profiles.applyAdvanced(cfg, prefs, wantProxy, lanAccess);
+      if (wantProxy && lanAccess) {
        JSONArray ins = cfg.optJSONArray("inbounds");
        for (int ii = 0; ins != null && ii < ins.length(); ii++) {
         JSONObject ib = ins.optJSONObject(ii);
@@ -247,7 +250,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
         detail = "Ядро остановилось";
         lastError = box != null ? box.lastOutput : "core stopped";
         state = -1;
-        forceShutdown();
+        forceShutdown(true);
         stopSelf();
         return;
        }
@@ -265,7 +268,6 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
       }
      }, 1, 1, TimeUnit.SECONDS);
     } catch (Exception | LinkageError e) {
-     stopCoreOnly();
      if (closing || SESSION_GEN.get() != gen) return;
      lastError = e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
      AppLog.e("Tunnel", lastError);
@@ -276,7 +278,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
      else if (e instanceof LinkageError) detail = "Ошибка библиотеки ядра";
      else detail = "Не удалось запустить · проверь лог";
      state = -1;
-     stopForeground(STOP_FOREGROUND_REMOVE);
+     forceShutdown(true);
      stopSelf();
     }
    }
@@ -286,11 +288,12 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
 
  public void onRevoke() {
   AppLog.i("Tunnel", "VPN отозван системой");
-  forceShutdown();
+  forceShutdown(false);
   stopSelf();
  }
 
- private void forceShutdown() {
+ private void forceShutdown(boolean preserveError) {
+  if (closing && core == null && box == null && tun == null) return;
   closing = true;
   SESSION_GEN.incrementAndGet();
   if (statsTask != null) { statsTask.cancel(true); statsTask = null; }
@@ -306,8 +309,10 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
   core = null;
   final Box b = box;
   box = null;
-  state = 0;
-  detail = "";
+  if (!preserveError) {
+   state = 0;
+   detail = "";
+  }
   final CountDownLatch latch = new CountDownLatch(1);
   stopLatch = latch;
   new Thread(new Runnable() {
@@ -335,7 +340,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
  }
 
  public void onDestroy() {
-  forceShutdown();
+  forceShutdown(state < 0);
   queue.shutdownNow();
   super.onDestroy();
  }
