@@ -143,6 +143,13 @@ public class Home extends Activity {
  public void onCreate(Bundle b) {
   super.onCreate(b);
   store = getSharedPreferences("private", 0);
+  Profiles.deviceOs = "Android";
+  Profiles.verOs = Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE.replaceAll("[^\\x20-\\x7E]", "").trim();
+  String _mfg = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+  String _mdl = Build.MODEL == null ? "" : Build.MODEL.trim();
+  String _full = _mdl.toLowerCase(Locale.ROOT).startsWith(_mfg.toLowerCase(Locale.ROOT)) ? _mdl : (_mfg + " " + _mdl).trim();
+  Profiles.deviceModel = _full.replaceAll("[^\\x20-\\x7E]", "").trim();
+
   try {
    lib = new Library(store.getString("library", "[]"), store.getInt("active", 0));
    if (!store.contains("library") && store.getBoolean("paired", false)) {
@@ -1073,8 +1080,8 @@ public class Home extends Activity {
   settingRow(Symbol.LINK, tr("URL-схемы", "URL Schemes"), "hundredone://", new Runnable() {
    public void run() { openSchemes(); }
   });
-  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.0 · Android 9+", new Runnable() {
-   public void run() { toast("Hundred One 1.0.0 · Xray " + AppLog.xrayVersion); }
+  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.1 · Android 9+", new Runnable() {
+   public void run() { toast("Hundred One 1.0.1 · Xray " + AppLog.xrayVersion); }
   });
  }
 
@@ -1227,7 +1234,7 @@ public class Home extends Activity {
   store.edit().putString("id", hwid).apply();
   File geoip = new File(getFilesDir(), "geoip.dat");
   File geosite = new File(getFilesDir(), "geosite.dat");
-  final String report = "Hundred One 1.0.0 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
+  final String report = "Hundred One 1.0.1 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
     + "\nЯдро: " + engineName() + "\nРежим: " + modeLabel + "\nHWID: " + hwid
     + "\nЛокаций: " + profiles.length() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + "\ngeoip.dat: " + (geoip.length() / 1024) + " KB\ngeosite.dat: " + (geosite.length() / 1024) + " KB"
