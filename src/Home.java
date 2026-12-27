@@ -1080,8 +1080,8 @@ public class Home extends Activity {
   settingRow(Symbol.LINK, tr("URL-схемы", "URL Schemes"), "hundredone://", new Runnable() {
    public void run() { openSchemes(); }
   });
-  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.1 · Android 9+", new Runnable() {
-   public void run() { toast("Hundred One 1.0.1 · Xray " + AppLog.xrayVersion); }
+  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.2 · Android 9+", new Runnable() {
+   public void run() { toast("Hundred One 1.0.2 · Xray " + AppLog.xrayVersion); }
   });
  }
 
@@ -1234,7 +1234,7 @@ public class Home extends Activity {
   store.edit().putString("id", hwid).apply();
   File geoip = new File(getFilesDir(), "geoip.dat");
   File geosite = new File(getFilesDir(), "geosite.dat");
-  final String report = "Hundred One 1.0.1 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
+  final String report = "Hundred One 1.0.2 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
     + "\nЯдро: " + engineName() + "\nРежим: " + modeLabel + "\nHWID: " + hwid
     + "\nЛокаций: " + profiles.length() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + "\ngeoip.dat: " + (geoip.length() / 1024) + " KB\ngeosite.dat: " + (geosite.length() / 1024) + " KB"

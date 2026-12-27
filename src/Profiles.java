@@ -11,9 +11,9 @@ class Profiles {
  static volatile String deviceOs = "Android";
  static volatile String verOs = "";
  static volatile String deviceModel = "";
- static final String APP_VER = "1.0.1";
+ static final String APP_VER = "1.0.2";
  static void applyDeviceHeaders(HttpsURLConnection c, String id) {
-  applyDeviceHeaders(c, id);
+  c.setRequestProperty("x-hwid", id);
   c.setRequestProperty("x-device-os", deviceOs);
   if (!verOs.isEmpty()) c.setRequestProperty("x-ver-os", verOs);
   if (!deviceModel.isEmpty()) c.setRequestProperty("x-device-model", deviceModel);
@@ -118,7 +118,7 @@ class Profiles {
   c.setReadTimeout(toMs);
   String ua = (customUa != null && !customUa.trim().isEmpty())
     ? customUa.trim()
-    : (isHund ? "HundredOne/1.0.1 (Android; Happ-compatible)" : "v2rayNG/1.9.10 (HundredOne/1.0.1)");
+    : (isHund ? "HundredOne/1.0.2 (Android; Happ-compatible)" : "v2rayNG/1.9.10 (HundredOne/1.0.2)");
   c.setRequestProperty("User-Agent", ua);
   if (sendHwid) applyDeviceHeaders(c, id);
   if (isHund) c.setRequestProperty("Accept", "application/json");
@@ -182,7 +182,7 @@ class Profiles {
   c.setInstanceFollowRedirects(false);
   c.setConnectTimeout(9000);
   c.setReadTimeout(12000);
-  c.setRequestProperty("User-Agent", "HundredOne/1.0.1 (Android; Happ-compatible)");
+  c.setRequestProperty("User-Agent", "HundredOne/1.0.2 (Android; Happ-compatible)");
   applyDeviceHeaders(c, id);
   c.setRequestProperty("Accept", "application/json");
   try (InputStream in = c.getInputStream()) {
@@ -202,7 +202,7 @@ class Profiles {
   c.setInstanceFollowRedirects(true);
   c.setConnectTimeout(10000);
   c.setReadTimeout(15000);
-  c.setRequestProperty("User-Agent", "v2rayNG/1.9.10 (HundredOne/1.0.1)");
+  c.setRequestProperty("User-Agent", "v2rayNG/1.9.10 (HundredOne/1.0.2)");
   applyDeviceHeaders(c, id);
   try (InputStream in = c.getInputStream()) {
    if (c.getResponseCode() != 200) throw new IOException();
