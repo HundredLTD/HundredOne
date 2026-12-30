@@ -119,6 +119,25 @@ final class ColorPicker {
   }
   sh.content.addView(presets, lpWithBottom(-1, sh.dp(24), sh.dp(10)));
 
+  int[] hist = loadHistory(ctx);
+  if (hist.length > 0) {
+   LinearLayout hRow = new LinearLayout(ctx);
+   for (final int hw : hist) {
+    View dot = new View(ctx);
+    GradientDrawable d = new GradientDrawable();
+    d.setShape(GradientDrawable.OVAL);
+    d.setColor(hw);
+    d.setStroke(dp1, light ? 0x33000000 : 0x55ffffff);
+    dot.setBackground(d);
+    dot.setOnClickListener(new View.OnClickListener() {
+     public void onClick(View v) { cur[0] = hw; Color.colorToHSV(hw | 0xff000000, hsv); syncUi.run(); }
+    });
+    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(sh.dp(22), sh.dp(22));
+    dlp.rightMargin = sh.dp(6);
+    hRow.addView(dot, dlp);
+   }
+   sh.content.addView(hRow, lpWithBottom(-1, sh.dp(24), sh.dp(10)));
+  }
   sh.content.addView(row(ctx, rLbl, rBar));
   sh.content.addView(row(ctx, gLbl, gBar));
   sh.content.addView(row(ctx, bLbl, bBar));
@@ -156,10 +175,35 @@ final class ColorPicker {
   sh.button("Применить цвет", true, new Runnable() {
    public void run() {
     Integer typed = parseColorText(hexIn.getText().toString());
-    onPick.picked(typed != null ? typed : cur[0]);
+    int chosen = typed != null ? typed : cur[0];
+    saveHistory(ctx, chosen);
+    onPick.picked(chosen);
    }
   });
   sh.show();
+ }
+
+  private static int[] loadHistory(Context ctx) {
+  String s = ctx.getSharedPreferences("private", 0).getString("color_hist", "");
+  if (s.isEmpty()) return new int[0];
+  String[] parts = s.split(",");
+  int[] out = new int[parts.length];
+  int k = 0;
+  for (String x : parts) { try { out[k++] = (int) Long.parseLong(x.trim(), 16); } catch (Exception ignored) {} }
+  int[] res = new int[k];
+  System.arraycopy(out, 0, res, 0, k);
+  return res;
+ }
+ private static void saveHistory(Context ctx, int color) {
+  int[] prev = loadHistory(ctx);
+  StringBuilder sb = new StringBuilder(Integer.toHexString(color));
+  int n = 1;
+  for (int c : prev) {
+   if (c == color || n >= 8) continue;
+   sb.append(',').append(Integer.toHexString(c));
+   n++;
+  }
+  ctx.getSharedPreferences("private", 0).edit().putString("color_hist", sb.toString()).apply();
  }
 
  static Integer parseColorText(String raw) {

@@ -214,10 +214,21 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
        .addRoute("::", 0)
        .addDnsServer(dnsIp)
        .addDisallowedApplication(getPackageName());
-      for (String bName : prefs.getStringSet("bypass", Collections.<String>emptySet())) {
-       if (!bName.equals(getPackageName())) {
-        try { builder.addDisallowedApplication(bName); }
-        catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+      java.util.Set<String> appSet = prefs.getStringSet("bypass", Collections.<String>emptySet());
+      boolean allowOnly = prefs.getBoolean("allow_mode", false) && !appSet.isEmpty();
+      if (allowOnly) {
+       for (String bName : appSet) {
+        if (!bName.equals(getPackageName())) {
+         try { builder.addAllowedApplication(bName); }
+         catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        }
+       }
+      } else {
+       for (String bName : appSet) {
+        if (!bName.equals(getPackageName())) {
+         try { builder.addDisallowedApplication(bName); }
+         catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        }
        }
       }
       ParcelFileDescriptor oldTun = tun;
@@ -249,6 +260,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
      detail = wantProxy ? ("Прокси · " + (lanAccess ? "0.0.0.0:" : "127.0.0.1:") + SOCKS_PORT) : "Проверяю HTTPS…";
      state = 2;
      updateNotification(detail);
+     HomeWidget.updateAll(getApplicationContext());
 
      if (!wantProxy) {
       new Thread(new Runnable() {
@@ -353,6 +365,7 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
    state = 0;
    detail = "";
   }
+  HomeWidget.updateAll(getApplicationContext());
   final CountDownLatch latch = new CountDownLatch(1);
   stopLatch = latch;
   new Thread(new Runnable() {

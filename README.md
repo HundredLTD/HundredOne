@@ -4,13 +4,13 @@
 
 **Быстрый, лёгкий и максимально кастомизируемый Android-клиент для Xray-core и sing-box.**
 
-**`Релиз v1.0.4`** · **`Android 9.0+ (ARM64)`** · **`Xray-core v26.12.22`** · **`sing-box v1.14.11`**
+**`Релиз v1.1.0`** · **`Android 9.0+ (ARM64)`** · **`Xray-core v26.12.22`** · **`sing-box v1.14.11`**
 
 <br>
 
 ### ⬇️ [Скачать последнюю версию APK (прямая ссылка)](https://github.com/HundredLTD/HundredOne/releases/latest/download/HundredOne.apk)
 
-<sub>Страница всех релизов: <a href="https://github.com/HundredLTD/HundredOne/releases/latest">GitHub Releases (v1.0.4)</a> · Вес ~40 МБ · Без рекламы и трекеров</sub>
+<sub>Страница всех релизов: <a href="https://github.com/HundredLTD/HundredOne/releases/latest">GitHub Releases (v1.1.0)</a> · Вес ~40 МБ · Без рекламы и трекеров</sub>
 
 <br>
 

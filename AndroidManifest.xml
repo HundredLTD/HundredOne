@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="work.hund.one" android:versionCode="104" android:versionName="1.0.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="work.hund.one" android:versionCode="110" android:versionName="1.1.0">
  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -11,22 +11,40 @@
  <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
  <application android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Hundred One" android:icon="@drawable/mark" android:theme="@android:style/Theme.Material.NoActionBar">
  <activity android:name=".Home" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
- <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
- <intent-filter>
-  <action android:name="android.intent.action.VIEW"/>
-  <category android:name="android.intent.category.DEFAULT"/>
-  <category android:name="android.intent.category.BROWSABLE"/>
-  <data android:scheme="hundredone"/>
- </intent-filter>
+  <intent-filter>
+   <action android:name="android.intent.action.VIEW"/>
+   <category android:name="android.intent.category.DEFAULT"/>
+   <category android:name="android.intent.category.BROWSABLE"/>
+   <data android:scheme="hundredone"/>
+  </intent-filter>
  </activity>
+ <activity-alias android:name=".IconClassic" android:targetActivity=".Home" android:enabled="true" android:exported="true" android:icon="@drawable/mark" android:label="Hundred One">
+  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+ </activity-alias>
+ <activity-alias android:name=".IconBlack" android:targetActivity=".Home" android:enabled="false" android:exported="true" android:icon="@drawable/mark_black" android:label="Hundred One">
+  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+ </activity-alias>
+ <activity-alias android:name=".IconNeon" android:targetActivity=".Home" android:enabled="false" android:exported="true" android:icon="@drawable/mark_neon" android:label="Hundred One">
+  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+ </activity-alias>
+ <activity-alias android:name=".IconMinimal" android:targetActivity=".Home" android:enabled="false" android:exported="true" android:icon="@drawable/mark_minimal" android:label="Hundred One">
+  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+ </activity-alias>
  <activity android:name=".CameraScan" android:screenOrientation="portrait" android:exported="false"/>
  <provider android:name=".ApkProvider" android:authorities="work.hund.one.apk" android:exported="false" android:grantUriPermissions="true"/>
+ <receiver android:name=".HomeWidget" android:exported="true">
+  <intent-filter>
+   <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+   <action android:name="work.hund.one.WIDGET_TOGGLE"/>
+  </intent-filter>
+  <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info"/>
+ </receiver>
  <service android:name=".QuickTile" android:label="Hundred One" android:icon="@drawable/ic_stat" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:exported="true">
   <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
  </service>
  <service android:name=".Tunnel" android:permission="android.permission.BIND_VPN_SERVICE" android:foregroundServiceType="systemExempted" android:exported="false">
- <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
- <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true"/>
+  <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
+  <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true"/>
  </service>
  </application>
 </manifest>

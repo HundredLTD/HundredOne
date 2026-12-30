@@ -55,6 +55,9 @@ public class Home extends Activity {
  TextView powerLabel, statusText, speedText, busyBanner;
  Lens currentLens;
  ValueAnimator pulseAnim, gradAnim;
+ SpeedGraphView speedGraph;
+ boolean appUnlocked = false;
+ long lastPauseMs = 0;
  float curPulse, curSpin;
  long lastBgShift;
  Bitmap cachedPhoto;
@@ -187,7 +190,7 @@ public class Home extends Activity {
    cachedPhoto.recycle();
    cachedPhoto = null;
   }
-  if (root != null) { root.update(BG, ACCENT, ACCENT2, bgIdx, cachedPhoto, store.getInt("photo_dim", 135), store.getBoolean("gradient_flow", true)); root.requestLayout(); root.invalidate(); }
+  if (root != null) { root.update(BG, ACCENT, ACCENT2, bgIdx, cachedPhoto, store.getInt("photo_dim", 135), store.getBoolean("gradient_flow", true), store.getInt("scene", 0), store.getInt("scene_density", 1)); root.requestLayout(); root.invalidate(); }
  }
 
  void bounce(final View v) {
@@ -557,6 +560,9 @@ public class Home extends Activity {
   powerBox.setOnClickListener(new View.OnClickListener() {
    public void onClick(View v) { bounce(powerBox); toggle(); }
   });
+  powerBox.setOnLongClickListener(new View.OnLongClickListener() {
+   public boolean onLongClick(View v) { if (profiles.length() > 0) page(1); else edit(); return true; }
+  });
   LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(dp(btnSize), dp(btnSize));
   pLp.topMargin = dp(compact ? 8 : 16);
   body.addView(powerBox, pLp);
@@ -572,6 +578,12 @@ public class Home extends Activity {
   speedText.setFontFeatureSettings("tnum");
   speedText.setPadding(dp(8), 0, dp(8), dp(10));
   body.addView(speedText, new LinearLayout.LayoutParams(-1, -2));
+  speedGraph = null;
+  if (store.getBoolean("dash_show_graph", true) && profiles.length() > 0) {
+   LinearLayout gCard = makeCard(6, 10, 8);
+   speedGraph = new SpeedGraphView(this, ACCENT, ACCENT2);
+   gCard.addView(speedGraph, new LinearLayout.LayoutParams(-1, dp(52)));
+  }
 
   if (sub == null) {
    LinearLayout startCard = makeCard(14, 16, 18);
@@ -845,6 +857,18 @@ public class Home extends Activity {
 
   l.setOnClickListener(new View.OnClickListener() {
    public void onClick(View v) { bounce(l); onSelectServer(i); }
+  });
+  l.setOnLongClickListener(new View.OnLongClickListener() {
+   public boolean onLongClick(View v) {
+    new Sheet(Home.this, p.optString("name"), BG, TEXT, DIM, ACCENT, LIGHT)
+     .message("Протокол: " + Feed.protocol(p))
+     .item(Symbol.POWER, "Выбрать и подключить", null, i == index, false, new Runnable() { public void run() { onSelectServer(i); if (Tunnel.state <= 0) authorize(); } })
+     .item(Symbol.SPEED, "Замерить пинг этого сервера", null, false, false, new Runnable() { public void run() { probeOne(i); } })
+     .item(Symbol.STAR, p.optBoolean("star") ? "Убрать из избранного" : "В избранное", null, p.optBoolean("star"), false, new Runnable() {
+      public void run() { field(p, "star", !p.optBoolean("star")); page(tab); }
+     }).show();
+    return true;
+   }
   });
  }
 
@@ -1206,6 +1230,18 @@ public class Home extends Activity {
   settingRow(Symbol.BOLT, "Палитра цветов (RGB / HEX)", ColorPicker.toHex(ACCENT), new Runnable() {
    public void run() { openColorStudio(); }
   });
+  settingRow(Symbol.BOLT, "Живая сцена фона", SceneEngine.NAMES[Math.max(0, Math.min(6, store.getInt("scene", 0)))], new Runnable() {
+   public void run() { openScenePicker(); }
+  });
+  settingRow(Symbol.APPS, "Конструктор Главной", store.getString("dash_preset", "Classic"), new Runnable() {
+   public void run() { openDashboardBuilder(); }
+  });
+  settingRow(Symbol.CARD, "Иконка приложения", store.getString("app_icon_name", "Classic"), new Runnable() {
+   public void run() { openIconPicker(); }
+  });
+  settingRow(Symbol.LINK, "Темы .hundredtheme", "Экспорт / Импорт", new Runnable() {
+   public void run() { openThemeFiles(); }
+  });
   settingRow(Symbol.IMAGE, "Фон экрана", bgNames[store.getInt("background", 1)], new Runnable() {
    public void run() { background(); }
   });
@@ -1254,6 +1290,18 @@ public class Home extends Activity {
       new int[]{0, 1, 3, 6, 24}, 1);
    }
   });
+  settingRow(Symbol.LOCK, "Блокировка входа (PIN)", store.getBoolean("app_lock", false) ? "Вкл" : "Выкл", new Runnable() {
+   public void run() {
+    if (!store.getBoolean("app_lock", false) && !AppLock.isDeviceSecure(Home.this)) {
+     toast("Сначала включи PIN или отпечаток в настройках Android"); return;
+    }
+    store.edit().putBoolean("app_lock", !store.getBoolean("app_lock", false)).apply();
+    page(3);
+   }
+  });
+  settingRow(Symbol.GLOBE, "Проверить IP и сервисы", "YouTube / TG / Discord / GPT", new Runnable() {
+   public void run() { openNetCheck(); }
+  });
   settingRow(Symbol.SLIDERS, "Расширенные и диагностика", engineName(), new Runnable() {
    public void run() { openAdvanced(); }
   });
@@ -1277,8 +1325,8 @@ public class Home extends Activity {
   settingRow(Symbol.LINK, tr("URL-схемы", "URL Schemes"), "hundredone://", new Runnable() {
    public void run() { openSchemes(); }
   });
-  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.4 · Android 9+", new Runnable() {
-   public void run() { toast("Hundred One 1.0.4 · Xray " + AppLog.xrayVersion); }
+  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.1.0 · Android 9+", new Runnable() {
+   public void run() { toast("Hundred One 1.1.0 · Xray " + AppLog.xrayVersion); }
   });
  }
 
@@ -1302,9 +1350,9 @@ public class Home extends Activity {
   s.button("Кнопка: Мягкий квадрат", buttonRadius == 44, new Runnable() {
    public void run() { store.edit().putInt("shape", 44).apply(); applyTheme(); page(3); }
   });
-  final String[] stNames = new String[]{"Орбита (вращение)", "Аврора (градиент)", "Радар (волны)", "Минимал"};
-  s.button("Стиль кнопки: " + stNames[Math.max(0, Math.min(3, store.getInt("btn_style", 0)))], false, new Runnable() {
-   public void run() { pickSheet("Стиль кнопки", "btn_style", stNames, new int[]{0, 1, 2, 3}, 0); }
+  final String[] stNames = new String[]{"Орбита", "Аврора", "Радар", "Минимал", "Плазма", "Киберпанк"};
+  s.button("Стиль кнопки: " + stNames[Math.max(0, Math.min(5, store.getInt("btn_style", 0)))], false, new Runnable() {
+   public void run() { pickSheet("Стиль кнопки", "btn_style", stNames, new int[]{0, 1, 2, 3, 4, 5}, 0); }
   });
   s.button("Подпись на кнопке: " + (store.getBoolean("btn_icon_only", false) ? "Только иконка" : "Иконка + текст"), false, new Runnable() {
    public void run() { store.edit().putBoolean("btn_icon_only", !store.getBoolean("btn_icon_only", false)).apply(); page(3); }
@@ -1419,7 +1467,7 @@ public class Home extends Activity {
   final String hwid = getStableHwid();
   File geoip = new File(getFilesDir(), "geoip.dat");
   File geosite = new File(getFilesDir(), "geosite.dat");
-  final String report = "Hundred One 1.0.4 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
+  final String report = "Hundred One 1.1.0 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
     + "\nЯдро: " + engineName() + "\nРежим: " + modeLabel + "\nHWID: " + hwid
     + "\nЛокаций: " + profiles.length() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + "\ngeoip.dat: " + (geoip.length() / 1024) + " KB\ngeosite.dat: " + (geosite.length() / 1024) + " KB"
@@ -1880,6 +1928,13 @@ public class Home extends Activity {
    }
    public void afterTextChanged(Editable s) {}
   });
+  sh.button("Режим: " + (store.getBoolean("allow_mode", false) ? "Только выбранные" : "Все кроме выбранных"), false, new Runnable() {
+   public void run() {
+    store.edit().putBoolean("allow_mode", !store.getBoolean("allow_mode", false)).apply();
+    if (Tunnel.state > 0) toast("Переподключись, чтобы применить");
+    apps();
+   }
+  });
   sh.button("Сбросить все", false, new Runnable() {
    public void run() { store.edit().putStringSet("bypass", new HashSet<String>()).apply(); page(3); }
   });
@@ -2067,6 +2122,16 @@ public class Home extends Activity {
 
  protected void onActivityResult(int request, int result, Intent data) {
   super.onActivityResult(request, result, data);
+  if (request == 14) {
+   if (result == RESULT_OK) appUnlocked = true;
+   else { finishAffinity(); return; }
+  }
+  if (request == 15 && result == RESULT_OK && data != null && data.getData() != null) {
+   exportThemeTo(data.getData());
+  }
+  if (request == 16 && result == RESULT_OK && data != null && data.getData() != null) {
+   importThemeFrom(data.getData());
+  }
   if (request == 13 && result == RESULT_OK && data != null && data.getData() != null) {
    loadCustomFont(data.getData());
   }
@@ -2134,7 +2199,7 @@ public class Home extends Activity {
    pulseAnim = null;
    if (currentLens != null) currentLens.setAnim(0f, 0f);
   }
-  boolean shouldFlow = animLevel >= 2 && store.getBoolean("gradient_flow", true) && !store.getBoolean("pure_static", false);
+  boolean shouldFlow = animLevel >= 1 && store.getInt("perf_mode", 1) > 0 && (store.getBoolean("gradient_flow", true) || store.getInt("scene", 0) > 0);
   if (shouldFlow) {
    if (gradAnim == null) {
     gradAnim = ValueAnimator.ofFloat(0f, 1f);
@@ -2145,7 +2210,13 @@ public class Home extends Activity {
       long now = SystemClock.elapsedRealtime();
       if (now - lastBgShift < 65) return;
       lastBgShift = now;
-      if (root != null) root.setShift((Float) a.getAnimatedValue());
+      float v = (Float) a.getAnimatedValue();
+      int pm = store.getInt("perf_mode", 1);
+      if (pm == 0) return;
+      android.os.PowerManager pw = getSystemService(android.os.PowerManager.class);
+      if (pw != null && pw.isPowerSaveMode()) return;
+      float sp = store.getInt("scene_speed", 10) / 10f;
+      if (root != null) root.tickScene(0.065f, sp, v);
      }
     });
     gradAnim.start();
@@ -2185,6 +2256,7 @@ public class Home extends Activity {
   if (s == 2) {
    speedText.setVisibility(View.VISIBLE);
    speedText.setText("↓ " + Meter.bytes(m.down) + "/с   ·   ↑ " + Meter.bytes(m.up) + "/с   ·   " + Meter.bytes(m.rx + m.tx));
+   if (speedGraph != null) speedGraph.push(m.down + m.up);
   } else if (s == 0 && profiles.length() > 0) {
    speedText.setVisibility(View.VISIBLE);
    speedText.setText(store.getBoolean("proxy_only", false) ? tr("Режим: локальный прокси 10808/10809", "Mode: local proxy 10808/10809") : (tr("Ядро: ", "Core: ") + engineName()));
@@ -2530,6 +2602,16 @@ public class Home extends Activity {
    new Sheet(this, msg, BG, TEXT, DIM, ACCENT, LIGHT)
     .button(tr("Подтвердить", "Confirm"), true, runAct)
     .button(tr("Отмена", "Cancel"), false, null).show();
+  } else if ("theme".equals(host) && !path.isEmpty()) {
+   final String tid = path;
+   new Sheet(this, "Применить тему?", BG, TEXT, DIM, ACCENT, LIGHT)
+    .message("Встроенная тема: " + tid)
+    .button("Применить", true, new Runnable() {
+     public void run() {
+      if (ThemeStore.applyPresetById(store, tid)) { applyTheme(); page(0); toast("Тема применена!"); }
+      else toast("Тема не найдена: " + tid);
+     }
+    }).button("Отмена", false, null).show();
   } else if ("code".equals(host) && !path.isEmpty()) {
    final String cVal = path;
    new Sheet(this, tr("Активировать код?", "Activate code?"), BG, TEXT, DIM, ACCENT, LIGHT)
@@ -2559,37 +2641,10 @@ public class Home extends Activity {
 
 
  void openThemeGallery() {
-  final String[] names = new String[]{
-   "Hundred Original (Мята и графит)",
-   "Midnight OLED (Чёрный и неон)",
-   "Arctic Glass (Холодный лёд)",
-   "Cyberpunk (Фиолетовый и розовый)",
-   "Ocean (Глубокий синий)",
-   "Pure White (Светлый минимал)"
-  };
-  final int[][] cfg = new int[][]{
-   // {theme, bg, accent1, accent2, glass, corners}
-   {0, 0, 0xff58efb9, 0xff00d4ff, 1, 22},
-   {1, 1, 0xff00ff88, 0xff00e5ff, 2, 24},
-   {0, 2, 0xff38bdf8, 0xffa5f3fc, 2, 24},
-   {2, 6, 0xffc084fc, 0xfff472b6, 2, 20},
-   {0, 5, 0xff60a5fa, 0xff34d399, 1, 22},
-   {3, 0, 0xff007a5a, 0xff0284c7, 1, 20}
-  };
-  Sheet sh = new Sheet(this, "Готовые темы", BG, TEXT, DIM, ACCENT, LIGHT);
-  for (int i = 0; i < names.length; i++) {
-   final int[] c = cfg[i];
-   sh.item(Symbol.PALETTE, names[i], null, false, false, new Runnable() {
-    public void run() {
-     store.edit()
-      .putInt("theme", c[0]).putInt("background", c[1])
-      .putInt("custom_accent", c[2]).putInt("custom_accent2", c[3])
-      .putInt("glass", c[4]).putInt("corners", c[5])
-      .remove("custom_bg").remove("custom_card").remove("custom_text")
-      .apply();
-     applyTheme();
-     page(3);
-    }
+  Sheet sh = new Sheet(this, "Готовые темы (12)", BG, TEXT, DIM, ACCENT, LIGHT);
+  for (final ThemeStore.Preset pr : ThemeStore.PRESETS) {
+   sh.item(Symbol.PALETTE, pr.name, null, false, false, new Runnable() {
+    public void run() { ThemeStore.applyPreset(store, pr); applyTheme(); page(3); }
    });
   }
   sh.show();
@@ -2629,9 +2684,150 @@ public class Home extends Activity {
  }
 
 
+
+ void openScenePicker() {
+  final String[] perfNames = new String[]{"Экономия (выкл)", "Баланс (30 FPS)", "Максимум (60 FPS)"};
+  Sheet sh = new Sheet(this, "Живые сцены и батарея", BG, TEXT, DIM, ACCENT, LIGHT);
+  sh.choiceList(SceneEngine.NAMES, Math.max(0, Math.min(6, store.getInt("scene", 0))), new Sheet.OnPick() {
+   public void pick(int idx) { store.edit().putInt("scene", idx).apply(); applyTheme(); syncPulse(); page(3); }
+  });
+  sh.slider("Плотность (0-мало, 2-много)", 0, 2, store.getInt("scene_density", 1), "", new Sheet.OnSlide() {
+   public void change(int v) { store.edit().putInt("scene_density", v).apply(); applyTheme(); }
+  });
+  sh.slider("Скорость сцены", 5, 20, store.getInt("scene_speed", 10), "x0.1", new Sheet.OnSlide() {
+   public void change(int v) { store.edit().putInt("scene_speed", v).apply(); }
+  });
+  sh.button("Режим: " + perfNames[Math.max(0, Math.min(2, store.getInt("perf_mode", 1)))], false, new Runnable() {
+   public void run() { pickSheet("Производительность", "perf_mode", perfNames, new int[]{0, 1, 2}, 1); }
+  });
+  sh.show();
+ }
+
+ void openDashboardBuilder() {
+  new Sheet(this, "Конструктор Главной", BG, TEXT, DIM, ACCENT, LIGHT)
+   .item(Symbol.LAYERS, "Макет: Classic", "Все карточки + график", "Classic".equals(store.getString("dash_preset", "Classic")), false, new Runnable() {
+    public void run() { store.edit().putString("dash_preset", "Classic").putBoolean("dash_show_graph", true).putBoolean("compact", false).apply(); applyTheme(); page(0); }
+   })
+   .item(Symbol.BOLT, "Макет: Minimal", "Чистый экран, компактно, без графика", "Minimal".equals(store.getString("dash_preset", "Classic")), false, new Runnable() {
+    public void run() { store.edit().putString("dash_preset", "Minimal").putBoolean("dash_show_graph", false).putBoolean("compact", true).apply(); applyTheme(); page(0); }
+   })
+   .item(Symbol.SPEED, "График скорости: " + (store.getBoolean("dash_show_graph", true) ? "Показан" : "Скрыт"), null, store.getBoolean("dash_show_graph", true), false, new Runnable() {
+    public void run() { store.edit().putBoolean("dash_show_graph", !store.getBoolean("dash_show_graph", true)).apply(); page(0); }
+   }).show();
+ }
+
+ void openIconPicker() {
+  final String[] names = new String[]{"Classic", "Black", "Neon", "Minimal"};
+  final String[] cls = new String[]{".IconClassic", ".IconBlack", ".IconNeon", ".IconMinimal"};
+  String cur = store.getString("app_icon_name", "Classic");
+  Sheet sh = new Sheet(this, "Иконка приложения", BG, TEXT, DIM, ACCENT, LIGHT);
+  sh.message("Ярлык на рабочем столе обновится через пару секунд.");
+  for (int i = 0; i < names.length; i++) {
+   final int k = i;
+   sh.item(Symbol.CARD, names[i], null, cur.equals(names[i]), false, new Runnable() {
+    public void run() {
+     android.content.pm.PackageManager pm = getPackageManager();
+     pm.setComponentEnabledSetting(new ComponentName(Home.this, getPackageName() + cls[k]),
+       android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP);
+     for (int j = 0; j < cls.length; j++) {
+      if (j != k) pm.setComponentEnabledSetting(new ComponentName(Home.this, getPackageName() + cls[j]),
+        android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP);
+     }
+     store.edit().putString("app_icon_name", names[k]).apply();
+     toast("Иконка изменена на " + names[k]);
+     page(3);
+    }
+   });
+  }
+  sh.show();
+ }
+
+ void openThemeFiles() {
+  new Sheet(this, "Темы .hundredtheme", BG, TEXT, DIM, ACCENT, LIGHT)
+   .message("Экспортируются только цвета, стекло и шрифт — без подписок, HWID, логов и паролей.")
+   .item(Symbol.EXT, "Экспортировать текущую тему", "Сохранить файл .hundredtheme", false, false, new Runnable() {
+    public void run() {
+     Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, "my-theme.hundredtheme");
+     startActivityForResult(i, 15);
+    }
+   })
+   .item(Symbol.LINK, "Импортировать .hundredtheme", "Открыть сохранённый файл темы", false, false, new Runnable() {
+    public void run() {
+     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+     startActivityForResult(i, 16);
+    }
+   }).show();
+ }
+
+ void exportThemeTo(final Uri uri) {
+  pool.execute(new Runnable() {
+   public void run() {
+    try {
+     String json = ThemeStore.exportJson(store, "Hundred Theme");
+     try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+      os.write(json.getBytes("UTF-8"));
+     }
+     runOnUiThread(new Runnable() { public void run() { toast("Тема сохранена!"); } });
+    } catch (Exception e) {
+     runOnUiThread(new Runnable() { public void run() { toast("Ошибка экспорта темы"); } });
+    }
+   }
+  });
+ }
+
+ void importThemeFrom(final Uri uri) {
+  pool.execute(new Runnable() {
+   public void run() {
+    try {
+     java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+     try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+      byte[] buf = new byte[4096];
+      int n;
+      while ((n = in.read(buf)) != -1) {
+       if (bos.size() + n > 65536) throw new java.io.IOException("Слишком большой файл");
+       bos.write(buf, 0, n);
+      }
+     }
+     final String name = ThemeStore.importJson(bos.toString("UTF-8"), store);
+     runOnUiThread(new Runnable() {
+      public void run() { if (!isDestroyed()) { applyTheme(); syncPulse(); page(3); toast("Применена тема: " + name); } }
+     });
+    } catch (Exception e) {
+     runOnUiThread(new Runnable() { public void run() { toast("Неверный файл .hundredtheme"); } });
+    }
+   }
+  });
+ }
+
+ void openNetCheck() {
+  final Sheet sh = new Sheet(this, "Проверка IP и сервисов", BG, TEXT, DIM, ACCENT, LIGHT);
+  final TextView tv = makeText("Запрос выполняется на ipwho.is, YouTube, Telegram, Discord и ChatGPT…", 13, DIM, false);
+  sh.view(tv, 12);
+  sh.show();
+  pool.execute(new Runnable() {
+   public void run() {
+    final String rep = NetCheck.runReport();
+    runOnUiThread(new Runnable() {
+     public void run() {
+      if (!isDestroyed()) { tv.setText(rep); tv.setTextColor(TEXT); }
+     }
+    });
+   }
+  });
+ }
+
  protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putInt("tab", tab); }
- protected void onResume() { super.onResume(); tick.run(); syncPulse(); }
+ protected void onResume() {
+  super.onResume();
+  if (store.getBoolean("app_lock", false) && AppLock.isDeviceSecure(this) && !appUnlocked && (SystemClock.elapsedRealtime() - lastPauseMs > 15000 || lastPauseMs == 0)) {
+   if (AppLock.prompt(this, 14)) return;
+  }
+  tick.run();
+  syncPulse();
+ }
  protected void onPause() {
+  lastPauseMs = SystemClock.elapsedRealtime();
+  appUnlocked = false;
   timer.removeCallbacks(tick);
   if (pulseAnim != null) { pulseAnim.cancel(); pulseAnim = null; }
   if (gradAnim != null) { gradAnim.cancel(); gradAnim = null; }
