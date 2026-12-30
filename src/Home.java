@@ -34,7 +34,9 @@ public class Home extends Activity {
  int tab, index, radius, buttonRadius, glassOpacity, fontIndex, scalePct, animLevel;
  boolean compact, busy, waiting, stars, sort, expanded;
  long[] times;
- String query = "";
+ String query = "", settingsQuery = "";
+ float swX, swY;
+ boolean swActive;
  int total;
  final AtomicInteger completed = new AtomicInteger();
  final Handler timer = new Handler(Looper.getMainLooper());
@@ -197,6 +199,40 @@ public class Home extends Activity {
    .setInterpolator(new OvershootInterpolator(2.2f)).start();
  }
 
+ public boolean dispatchTouchEvent(MotionEvent ev) {
+  if (store != null && store.getBoolean("swipe_tabs", true) && body != null) {
+   int act = ev.getActionMasked();
+   if (act == MotionEvent.ACTION_DOWN) {
+    swX = ev.getX();
+    swY = ev.getY();
+    swActive = true;
+   } else if (act == MotionEvent.ACTION_MOVE && swActive) {
+    float dx = ev.getX() - swX;
+    float dy = ev.getY() - swY;
+    if (Math.abs(dy) > dp(22) && Math.abs(dy) > Math.abs(dx)) {
+     swActive = false;
+     if (body.getTranslationX() != 0f) body.animate().translationX(0f).setDuration(140).start();
+    } else if (Math.abs(dx) > dp(36) && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+     body.setTranslationX(dx * 0.18f);
+    }
+   } else if ((act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) && swActive) {
+    swActive = false;
+    float dx = ev.getX() - swX;
+    float dy = ev.getY() - swY;
+    if (act == MotionEvent.ACTION_UP && Math.abs(dx) > dp(72) && Math.abs(dx) > Math.abs(dy) * 1.7f) {
+     int nextTab = dx < 0 ? tab + 1 : tab - 1;
+     if (nextTab >= 0 && nextTab <= 3) {
+      body.setTranslationX(0f);
+      page(nextTab);
+      return true;
+     }
+    }
+    if (body.getTranslationX() != 0f) body.animate().translationX(0f).setDuration(160).start();
+   }
+  }
+  return super.dispatchTouchEvent(ev);
+ }
+
  public void onCreate(Bundle b) {
   super.onCreate(b);
   store = getSharedPreferences("private", 0);
@@ -341,7 +377,7 @@ public class Home extends Activity {
    item.setOnClickListener(new View.OnClickListener() {
     public void onClick(View v) {
      bounce(item);
-     if (tab != k) page(k);
+     if (tab != k) page(k); else if (scroll != null) scroll.smoothScrollTo(0, 0);
     }
    });
    nav.addView(item, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -587,6 +623,25 @@ public class Home extends Activity {
   long used = meta.optLong("upload") + meta.optLong("download");
   long limit = meta.optLong("total");
   long expiry = meta.optLong("expire");
+  if (expiry > 0) {
+   long remMs = expiry * 1000L - System.currentTimeMillis();
+   if (remMs > 0 && remMs <= 3L * 24 * 3600 * 1000L) {
+    int daysLeft = (int) Math.max(1, (remMs + 86399999L) / 86400000L);
+    final String renewUrl = !meta.optString("support_url", "").isEmpty() ? meta.optString("support_url") : (!meta.optString("page_url", "").isEmpty() ? meta.optString("page_url") : "https://cabinet.hund.work/");
+    TextView expWarn = makeText(tr("Подписка истекает через " + daysLeft + " дн. · Продлить ↗", "Subscription expires in " + daysLeft + "d · Renew ↗"), 12, 0xfffbbf24, true);
+    expWarn.setGravity(Gravity.CENTER);
+    expWarn.setPadding(dp(10), dp(7), dp(10), dp(7));
+    expWarn.setBackground(Glass.pill(0x28fbbf24, dp(10), 0x77fbbf24, 1));
+    expWarn.setOnClickListener(new View.OnClickListener() {
+     public void onClick(View v) {
+      try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(renewUrl))); } catch (Exception ignored) {}
+     }
+    });
+    LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(-1, -2);
+    eLp.bottomMargin = dp(8);
+    info.addView(expWarn, eLp);
+   }
+  }
   if (meta.has("download") || meta.has("upload")) {
    LinearLayout usage = new LinearLayout(this);
    usage.setGravity(Gravity.CENTER_VERTICAL);
@@ -995,6 +1050,7 @@ public class Home extends Activity {
   h.setPadding(dp(8), dp(14), dp(4), dp(6));
   body.addView(h, new LinearLayout.LayoutParams(-1, -2));
   section = makeCard(0, 0, 0);
+  section.setTag("sec:" + title);
  }
 
  void settingRow(int iconKind, String title, String valueText, final Runnable click) {
@@ -1025,6 +1081,7 @@ public class Home extends Activity {
   ch.setImageDrawable(new Symbol(Symbol.CHEV_RIGHT, Glass.alpha(DIM, 190), dp(16)));
   r.addView(ch, new LinearLayout.LayoutParams(dp(16), dp(16)));
   r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { click.run(); } });
+  r.setTag((title + " " + (valueText == null ? "" : valueText)).toLowerCase(Locale.ROOT));
   section.addView(r, new LinearLayout.LayoutParams(-1, -2));
  }
 
@@ -1056,6 +1113,8 @@ public class Home extends Activity {
   });
   r.addView(sw);
   r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sw.setChecked(!sw.isChecked()); } });
+  r.setTag(title.toLowerCase(Locale.ROOT));
+  r.setTag(title.toLowerCase(Locale.ROOT));
   section.addView(r, new LinearLayout.LayoutParams(-1, -2));
  }
 
@@ -1086,9 +1145,63 @@ public class Home extends Activity {
   pr.addView(ok, new LinearLayout.LayoutParams(dp(20), dp(20)));
   preview.addView(pr);
 
+  LinearLayout sSearchBox = new LinearLayout(this);
+  sSearchBox.setGravity(Gravity.CENTER_VERTICAL);
+  sSearchBox.setPadding(dp(12), dp(2), dp(12), dp(2));
+  sSearchBox.setBackground(panel(false));
+  LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(-1, -2);
+  sLp.topMargin = dp(10);
+  ImageView ssi = new ImageView(this);
+  ssi.setImageDrawable(new Symbol(Symbol.SEARCH, DIM, dp(18)));
+  sSearchBox.addView(ssi, new LinearLayout.LayoutParams(dp(18), dp(18)));
+  EditText setEt = new EditText(this);
+  setEt.setText(settingsQuery);
+  setEt.setHint(tr("Поиск по настройкам…", "Search settings…"));
+  setEt.setHintTextColor(DIM);
+  setEt.setTextColor(TEXT);
+  setEt.setBackground(null);
+  setEt.setSingleLine();
+  setEt.setTextSize(14 * scalePct / 100f);
+  setEt.setPadding(dp(10), dp(10), dp(6), dp(10));
+  sSearchBox.addView(setEt, new LinearLayout.LayoutParams(0, -2, 1f));
+  body.addView(sSearchBox, sLp);
+  setEt.addTextChangedListener(new TextWatcher() {
+   public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+   public void onTextChanged(CharSequence s, int start, int before, int count) {
+    final String nextQ = s.toString().trim().toLowerCase(Locale.ROOT);
+    if (nextQ.equals(settingsQuery)) return;
+    settingsQuery = nextQ;
+    if (searchTask != null) timer.removeCallbacks(searchTask);
+    searchTask = new Runnable() {
+     public void run() {
+      for (int idx = 0; idx < body.getChildCount(); idx++) {
+       View ch = body.getChildAt(idx);
+       if (ch instanceof LinearLayout && ch.getTag() instanceof String) {
+        LinearLayout sec = (LinearLayout) ch;
+        int visCount = 0;
+        for (int j = 0; j < sec.getChildCount(); j++) {
+         View rowV = sec.getChildAt(j);
+         if (rowV.getTag() instanceof String) {
+          boolean match = nextQ.isEmpty() || ((String) rowV.getTag()).contains(nextQ);
+          rowV.setVisibility(match ? View.VISIBLE : View.GONE);
+          if (match) visCount++;
+         } else {
+          rowV.setVisibility(nextQ.isEmpty() ? View.VISIBLE : View.GONE);
+         }
+        }
+        sec.setVisibility(visCount > 0 || nextQ.isEmpty() ? View.VISIBLE : View.GONE);
+       }
+      }
+     }
+    };
+    timer.postDelayed(searchTask, 100);
+   }
+   public void afterTextChanged(Editable s) {}
+  });
+
   beginSection("Оформление");
-  settingRow(Symbol.PALETTE, "Тема", themeNames[store.getInt("theme", 1)], new Runnable() {
-   public void run() { pickSheet("Тема", "theme", themeNames, new int[]{0, 1, 2, 3}, 1); }
+  settingRow(Symbol.PALETTE, "Готовые темы", themeNames[Math.max(0, Math.min(3, store.getInt("theme", 1)))], new Runnable() {
+   public void run() { openThemeGallery(); }
   });
   settingRow(Symbol.BOLT, "Палитра цветов (RGB / HEX)", ColorPicker.toHex(ACCENT), new Runnable() {
    public void run() { openColorStudio(); }
@@ -1104,6 +1217,9 @@ public class Home extends Activity {
   });
   settingRow(Symbol.TYPE, "Шрифт и масштаб", fontNames[fontIndex] + " · " + scalePct + "%", new Runnable() {
    public void run() { openFontTuning(); }
+  });
+  toggleRow(Symbol.CHEV_RIGHT, "Свайпы между вкладками", store.getBoolean("swipe_tabs", true), new Sheet.OnPick() {
+   public void pick(int v) { store.edit().putBoolean("swipe_tabs", v == 1).apply(); }
   });
   toggleRow(Symbol.CARD, "Плавающая панель снизу", store.getBoolean("floating", true), new Sheet.OnPick() {
    public void pick(int v) { store.edit().putBoolean("floating", v == 1).apply(); rebuildNav(); }
@@ -1161,8 +1277,8 @@ public class Home extends Activity {
   settingRow(Symbol.LINK, tr("URL-схемы", "URL Schemes"), "hundredone://", new Runnable() {
    public void run() { openSchemes(); }
   });
-  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.3 · Android 9+", new Runnable() {
-   public void run() { toast("Hundred One 1.0.3 · Xray " + AppLog.xrayVersion); }
+  settingRow(Symbol.INFO, tr("Версия", "Version"), "1.0.4 · Android 9+", new Runnable() {
+   public void run() { toast("Hundred One 1.0.4 · Xray " + AppLog.xrayVersion); }
   });
  }
 
@@ -1303,7 +1419,7 @@ public class Home extends Activity {
   final String hwid = getStableHwid();
   File geoip = new File(getFilesDir(), "geoip.dat");
   File geosite = new File(getFilesDir(), "geosite.dat");
-  final String report = "Hundred One 1.0.3 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
+  final String report = "Hundred One 1.0.4 (Android 9.0+ / API 28)\nXray: " + AppLog.xrayVersion
     + "\nЯдро: " + engineName() + "\nРежим: " + modeLabel + "\nHWID: " + hwid
     + "\nЛокаций: " + profiles.length() + "\nПротоколы: " + Profiles.protocolSummary(profiles)
     + "\ngeoip.dat: " + (geoip.length() / 1024) + " KB\ngeosite.dat: " + (geosite.length() / 1024) + " KB"
@@ -2147,6 +2263,9 @@ public class Home extends Activity {
      });
     }
    })
+   .item(Symbol.PALETTE, "Подобрать цвета из фото", "Авто-палитра из установленного фона", false, false, new Runnable() {
+    public void run() { applyPhotoPalette(); }
+   })
    .item(Symbol.REFRESH, "Сбросить свои цвета", "Вернуть стандартную палитру темы", false, true, new Runnable() {
     public void run() {
      store.edit().remove("custom_accent").remove("custom_accent2").remove("custom_bg").remove("custom_card").remove("custom_text").apply();
@@ -2379,6 +2498,15 @@ public class Home extends Activity {
  }
 
  void handleDeepLink(Intent intent) {
+  if (intent != null && intent.hasExtra("open_tab")) {
+   int ot = Math.max(0, Math.min(3, intent.getIntExtra("open_tab", 0)));
+   intent.removeExtra("open_tab");
+   page(ot);
+  }
+  if (intent != null && intent.getBooleanExtra("quick_start", false)) {
+   intent.removeExtra("quick_start");
+   if (Tunnel.state <= 0 && profiles.length() > 0) authorize();
+  }
   if (intent == null || intent.getData() == null) return;
   Uri u = intent.getData();
   if (!"hundredone".equalsIgnoreCase(u.getScheme())) return;
@@ -2428,6 +2556,78 @@ public class Home extends Activity {
    }
   }
  }
+
+
+ void openThemeGallery() {
+  final String[] names = new String[]{
+   "Hundred Original (Мята и графит)",
+   "Midnight OLED (Чёрный и неон)",
+   "Arctic Glass (Холодный лёд)",
+   "Cyberpunk (Фиолетовый и розовый)",
+   "Ocean (Глубокий синий)",
+   "Pure White (Светлый минимал)"
+  };
+  final int[][] cfg = new int[][]{
+   // {theme, bg, accent1, accent2, glass, corners}
+   {0, 0, 0xff58efb9, 0xff00d4ff, 1, 22},
+   {1, 1, 0xff00ff88, 0xff00e5ff, 2, 24},
+   {0, 2, 0xff38bdf8, 0xffa5f3fc, 2, 24},
+   {2, 6, 0xffc084fc, 0xfff472b6, 2, 20},
+   {0, 5, 0xff60a5fa, 0xff34d399, 1, 22},
+   {3, 0, 0xff007a5a, 0xff0284c7, 1, 20}
+  };
+  Sheet sh = new Sheet(this, "Готовые темы", BG, TEXT, DIM, ACCENT, LIGHT);
+  for (int i = 0; i < names.length; i++) {
+   final int[] c = cfg[i];
+   sh.item(Symbol.PALETTE, names[i], null, false, false, new Runnable() {
+    public void run() {
+     store.edit()
+      .putInt("theme", c[0]).putInt("background", c[1])
+      .putInt("custom_accent", c[2]).putInt("custom_accent2", c[3])
+      .putInt("glass", c[4]).putInt("corners", c[5])
+      .remove("custom_bg").remove("custom_card").remove("custom_text")
+      .apply();
+     applyTheme();
+     page(3);
+    }
+   });
+  }
+  sh.show();
+ }
+
+ void applyPhotoPalette() {
+  if (cachedPhoto == null || cachedPhoto.isRecycled()) {
+   File pf = new File(getFilesDir(), "back.jpg");
+   if (!pf.exists()) { toast("Сначала выбери своё фото в «Фон экрана»"); return; }
+   BitmapFactory.Options opts = new BitmapFactory.Options();
+   opts.inPreferredConfig = Bitmap.Config.RGB_565;
+   cachedPhoto = BitmapFactory.decodeFile(pf.getPath(), opts);
+  }
+  if (cachedPhoto == null) { toast("Не удалось прочитать фото"); return; }
+  Bitmap small = Bitmap.createScaledBitmap(cachedPhoto, 24, 24, true);
+  int best1 = 0xff58efb9, best2 = 0xff00d4ff;
+  float maxScore = -1f;
+  float[] hsv = new float[3];
+  for (int y = 0; y < 24; y++) {
+   for (int x = 0; x < 24; x++) {
+    int px = small.getPixel(x, y);
+    Color.colorToHSV(px, hsv);
+    float score = hsv[1] * 1.4f + hsv[2] * 0.6f;
+    if (hsv[2] > 0.25f && score > maxScore) { maxScore = score; best1 = px | 0xff000000; }
+   }
+  }
+  Color.colorToHSV(best1, hsv);
+  hsv[0] = (hsv[0] + 45f) % 360f;
+  hsv[1] = Math.max(0.55f, hsv[1]);
+  hsv[2] = Math.max(0.80f, hsv[2]);
+  best2 = Color.HSVToColor(hsv);
+  small.recycle();
+  store.edit().putInt("custom_accent", best1).putInt("custom_accent2", best2).apply();
+  applyTheme();
+  page(3);
+  toast("Цвета подобраны из фото!");
+ }
+
 
  protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putInt("tab", tab); }
  protected void onResume() { super.onResume(); tick.run(); syncPulse(); }

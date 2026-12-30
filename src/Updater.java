@@ -42,7 +42,7 @@ final class Updater {
 
  static String currentVersion(Context ctx) {
   try { return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName; }
-  catch (Exception e) { return "1.0.3"; }
+  catch (Exception e) { return "1.0.4"; }
  }
 
  static String readyCachedVersion(Context ctx) {
@@ -74,7 +74,7 @@ final class Updater {
   c.setConnectTimeout(8000);
   c.setReadTimeout(10000);
   c.setRequestProperty("Accept", "application/vnd.github+json, application/json");
-  c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.3");
+  c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.4");
   try {
    int code = c.getResponseCode();
    if (code != 200) throw new IOException("HTTP " + code);
@@ -129,7 +129,7 @@ final class Updater {
    c.setInstanceFollowRedirects(true);
    c.setConnectTimeout(10000);
    c.setReadTimeout(30000);
-   c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.3");
+   c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.4");
    int code = c.getResponseCode();
    if (code != 200) throw new IOException("HTTP " + code);
    if (!"https".equalsIgnoreCase(c.getURL().getProtocol())) throw new IOException("Нужен HTTPS");
@@ -175,7 +175,7 @@ final class Updater {
      c.setInstanceFollowRedirects(true);
      c.setConnectTimeout(10000);
      c.setReadTimeout(30000);
-     c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.3");
+     c.setRequestProperty("User-Agent", "HundredOne-Updater/1.0.4");
      int code = c.getResponseCode();
      if (code != 200) throw new IOException("HTTP " + code);
      if (!"https".equalsIgnoreCase(c.getURL().getProtocol())) throw new IOException("Нужен HTTPS");

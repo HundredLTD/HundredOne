@@ -1,6 +1,8 @@
 package work.hund.one;
 import android.app.*;
 import android.content.*;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 import java.io.File;
@@ -32,6 +34,8 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
  ScheduledFuture<?> statsTask;
  CoreController core;
  ParcelFileDescriptor tun;
+ ConnectivityManager.NetworkCallback netCb;
+ long lastNetCheck;
 
  private static String validDns(String raw) {
   if (raw == null) return "1.1.1.1";
@@ -47,15 +51,26 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
   if (closing || state <= 0) return;
   NotificationManager nm = getSystemService(NotificationManager.class);
   if (nm == null) return;
+  Notification pub = new Notification.Builder(this, "vpn")
+   .setSmallIcon(R.drawable.ic_stat)
+   .setContentTitle("Hundred One")
+   .setContentText("VPN активен")
+   .build();
+  PendingIntent locPi = PendingIntent.getActivity(this, 2,
+    new Intent(this, Home.class).putExtra("open_tab", 1),
+    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
   Notification n = new Notification.Builder(this, "vpn")
    .setSmallIcon(R.drawable.ic_stat)
    .setContentTitle("Hundred One" + (selected.isEmpty() ? "" : " · " + selected))
    .setContentText(text)
    .setOngoing(true)
    .setOnlyAlertOnce(true)
+   .setVisibility(Notification.VISIBILITY_PRIVATE)
+   .setPublicVersion(pub)
    .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Home.class), PendingIntent.FLAG_IMMUTABLE))
    .addAction(new Notification.Action.Builder(null, "Отключить",
      PendingIntent.getService(this, 1, new Intent(this, Tunnel.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)).build())
+   .addAction(new Notification.Action.Builder(null, "Локации", locPi).build())
    .build();
   nm.notify(1, n);
  }
@@ -240,6 +255,24 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
        public void run() { verify(gen); }
       }, "vpn-check-" + gen).start();
      }
+     if (!wantProxy && netCb == null) {
+      ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+      if (cm != null) {
+       netCb = new ConnectivityManager.NetworkCallback() {
+        public void onAvailable(Network network) {
+         long now = android.os.SystemClock.elapsedRealtime();
+         if (closing || state != 2 || now - since < 3500 || now - lastNetCheck < 4000) return;
+         lastNetCheck = now;
+         AppLog.i("Net", "Смена сети — перепроверка канала");
+         final int g = SESSION_GEN.get();
+         queue.schedule(new Runnable() {
+          public void run() { if (!closing && state == 2) verify(g); }
+         }, 1200, TimeUnit.MILLISECONDS);
+        }
+       };
+       try { cm.registerDefaultNetworkCallback(netCb); } catch (Exception ignored) { netCb = null; }
+      }
+     }
 
      if (statsTask != null) statsTask.cancel(false);
      statsTask = queue.scheduleWithFixedDelay(new Runnable() {
@@ -297,6 +330,13 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
   closing = true;
   SESSION_GEN.incrementAndGet();
   if (statsTask != null) { statsTask.cancel(false); statsTask = null; }
+  if (netCb != null) {
+   try {
+    ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+    if (cm != null) cm.unregisterNetworkCallback(netCb);
+   } catch (Exception ignored) {}
+   netCb = null;
+  }
   final ParcelFileDescriptor t = tun;
   tun = null;
   if (t != null) {
@@ -329,6 +369,13 @@ public class Tunnel extends VpnService implements CoreCallbackHandler {
 
  private void stopCoreOnly() {
   if (statsTask != null) { statsTask.cancel(false); statsTask = null; }
+  if (netCb != null) {
+   try {
+    ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+    if (cm != null) cm.unregisterNetworkCallback(netCb);
+   } catch (Exception ignored) {}
+   netCb = null;
+  }
   if (core != null) {
    try { core.stopLoop(); } catch (Exception ignored) {}
    core = null;

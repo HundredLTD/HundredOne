@@ -12,7 +12,7 @@ class Profiles {
  static volatile String deviceOs = "Android";
  static volatile String verOs = "";
  static volatile String deviceModel = "";
- static final String APP_VER = "1.0.3";
+ static final String APP_VER = "1.0.4";
 
  static void applyDeviceHeaders(HttpsURLConnection c, String id) {
   c.setRequestProperty("x-hwid", id);
